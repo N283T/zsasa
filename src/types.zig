@@ -253,8 +253,16 @@ pub const AtomInput = struct {
         const residues = self.residue orelse return 0;
         if (exclusion.isEmpty()) return 0;
         var n_removed: usize = 0;
+        // The atoms of a residue follow each other, so the answer for a name
+        // is kept until the name changes
+        var last_name: ?FixedString5 = null;
+        var last_excluded = false;
         for (residues) |res| {
-            if (exclusion.excludes(res.slice())) n_removed += 1;
+            if (last_name == null or !std.meta.eql(last_name.?, res)) {
+                last_name = res;
+                last_excluded = exclusion.excludes(res.slice());
+            }
+            n_removed += @intFromBool(last_excluded);
         }
         if (n_removed == 0) return 0;
         const n = residues.len;

@@ -267,6 +267,17 @@ pub const MmcifParser = struct {
         var pairs_start: ?struct { pos: usize, line: usize, col: usize } = null;
 
         while (true) {
+            // Before the atom_site items, values only end a loop header, so
+            // a run of plain values is skipped as a whole
+            if (!in_atom_site_loop) {
+                var skipped: [32][]const u8 = undefined;
+                while (true) {
+                    const n = tokenizer.nextPlainValues(&skipped);
+                    if (n != 0) in_loop_header = false;
+                    if (n < skipped.len) break;
+                }
+            }
+
             // Save position before reading token
             const saved_pos = tokenizer.pos;
             const saved_line = tokenizer.line;
@@ -452,44 +463,43 @@ pub const MmcifParser = struct {
         // For now, let's read values one by one
 
         while (true) {
-            const token = tokenizer.next();
-
-            switch (token) {
-                .value => |value| {
-                    row_values[col] = value;
-                    col += 1;
-
-                    if (col >= num_cols) {
-                        // Complete row - process it
-                        const in_wanted_model = !self.first_model_only or isFirstModelRow(row_values, columns, &first_model);
-                        const should_include = in_wanted_model and try self.shouldIncludeAtom(row_values, columns);
-
-                        if (should_include) {
-                            var atom = try self.atomRecordFromRow(row_values, columns);
-                            atom.source_row = std.math.cast(u32, row_index) orelse return ParseError.MalformedAtomSite;
-                            if (self.alt_loc_mode == .none and atom.alt_loc != ' ') {
-                                return ParseError.UnexpectedAltLoc;
-                            }
-                            has_non_blank_alt_loc = has_non_blank_alt_loc or atom.alt_loc != ' ';
-                            try atom_records.append(self.allocator, atom);
-                        }
-
-                        col = 0;
-                        row_index += 1;
-                    }
-                },
-                .eof, .loop, .data_block => {
+            // Nearly every token of the loop is an unquoted value
+            const n_plain = tokenizer.nextPlainValues(row_values[col..]);
+            col += n_plain;
+            if (n_plain == 0) {
+                row_values[col] = switch (tokenizer.next()) {
+                    .value => |value| value,
                     // End of atom_site data
-                    break;
-                },
-                .tag => |tag| {
-                    // The items of a single atom written without loop_ are
-                    // tag/value pairs; any other tag is a new category
-                    if (pairs and startsWithIgnoreCase(tag, "_atom_site.")) continue;
-                    break;
-                },
-                .err => return ParseError.MalformedAtomSite,
-                else => {},
+                    .eof, .loop, .data_block => break,
+                    .tag => |tag| {
+                        // The items of a single atom written without loop_ are
+                        // tag/value pairs; any other tag is a new category
+                        if (pairs and startsWithIgnoreCase(tag, "_atom_site.")) continue;
+                        break;
+                    },
+                    .err => return ParseError.MalformedAtomSite,
+                    else => continue,
+                };
+                col += 1;
+            }
+
+            if (col >= num_cols) {
+                // Complete row - process it
+                const in_wanted_model = !self.first_model_only or isFirstModelRow(row_values, columns, &first_model);
+                const should_include = in_wanted_model and try self.shouldIncludeAtom(row_values, columns);
+
+                if (should_include) {
+                    var atom = try self.atomRecordFromRow(row_values, columns);
+                    atom.source_row = std.math.cast(u32, row_index) orelse return ParseError.MalformedAtomSite;
+                    if (self.alt_loc_mode == .none and atom.alt_loc != ' ') {
+                        return ParseError.UnexpectedAltLoc;
+                    }
+                    has_non_blank_alt_loc = has_non_blank_alt_loc or atom.alt_loc != ' ';
+                    try atom_records.append(self.allocator, atom);
+                }
+
+                col = 0;
+                row_index += 1;
             }
         }
         // A row cut short by the end of the data means the file is truncated
@@ -693,11 +703,11 @@ pub const MmcifParser = struct {
 
         const occupancy = if (columns.occupancy) |occ_col| blk: {
             const occ = row_values[occ_col];
-            break :blk if (cif.isNull(occ)) 0.0 else std.fmt.parseFloat(f64, occ) catch 0.0;
+            break :blk if (cif.isNull(occ)) 0.0 else parsePlainDecimal(occ) orelse std.fmt.parseFloat(f64, occ) catch 0.0;
         } else 0.0;
         const model_num = if (columns.pdbx_pdb_model_num) |model_col| blk: {
             const model = row_values[model_col];
-            break :blk if (cif.isNull(model)) null else std.fmt.parseInt(u32, model, 10) catch null;
+            break :blk if (cif.isNull(model)) null else parsePlainInt(u32, model) orelse std.fmt.parseInt(u32, model, 10) catch null;
         } else null;
 
         return .{
@@ -736,7 +746,11 @@ pub const MmcifParser = struct {
     fn isFirstModelRow(row_values: []const []const u8, columns: AtomSiteColumns, first_model: *?[]const u8) bool {
         const col = columns.pdbx_pdb_model_num orelse return true;
         const model = row_values[col];
-        if (first_model.*) |first| return std.mem.eql(u8, model, first);
+        if (first_model.*) |first| {
+            // Model numbers are short, and nearly every row is of the first model
+            if (model.len == 1 and first.len == 1) return model[0] == first[0];
+            return std.mem.eql(u8, model, first);
+        }
         first_model.* = model;
         return true;
     }
@@ -761,7 +775,7 @@ pub const MmcifParser = struct {
         if (self.atom_only) {
             if (columns.group_pdb) |col| {
                 const group = row_values[col];
-                if (!std.mem.eql(u8, group, "ATOM")) {
+                if (!(group.len == 4 and std.mem.readInt(u32, group[0..4], .little) == comptime std.mem.readInt(u32, "ATOM", .little))) {
                     return false;
                 }
             }
@@ -777,7 +791,7 @@ pub const MmcifParser = struct {
             if (columns.pdbx_pdb_model_num) |col| {
                 const model_str = row_values[col];
                 if (!cif.isNull(model_str)) {
-                    const model = std.fmt.parseInt(u32, model_str, 10) catch 1;
+                    const model = parsePlainInt(u32, model_str) orelse std.fmt.parseInt(u32, model_str, 10) catch 1;
                     if (model != target_model) {
                         return false;
                     }
@@ -826,7 +840,12 @@ fn estimateAtomSiteRows(remaining_bytes: usize, num_cols: usize) usize {
 }
 
 /// Parse a float from a string, handling CIF null values
-fn parseFloat(s: []const u8) !f64 {
+inline fn parseFloat(s: []const u8) !f64 {
+    if (parsePlainDecimal(s)) |value| return value;
+    return parseFloatSlow(s);
+}
+
+fn parseFloatSlow(s: []const u8) !f64 {
     if (cif.isNull(s)) {
         return ParseError.InvalidCoordinate;
     }
@@ -845,12 +864,90 @@ fn parseFloat(s: []const u8) !f64 {
     };
 }
 
+/// The value of `std.fmt.parseFloat` for a plain decimal (`-12.345`), without
+/// its general machinery; null for anything else. Up to 15 digits are an
+/// integer that a double holds exactly, and so is the power of ten it is
+/// divided by, so the one division rounds correctly.
+fn parsePlainDecimal(s: []const u8) ?f64 {
+    const powers = [_]f64{ 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15 };
+    const negative = s.len > 0 and s[0] == '-';
+    var digits: u64 = 0;
+    var n_digits: usize = 0;
+    var n_fraction: usize = 0;
+    var seen_point = false;
+    for (s[@intFromBool(negative)..]) |c| {
+        if (c >= '0' and c <= '9') {
+            digits = digits * 10 + (c - '0');
+            n_digits += 1;
+            n_fraction += @intFromBool(seen_point);
+            if (n_digits > 15) return null;
+        } else if (c == '.' and !seen_point) {
+            seen_point = true;
+        } else return null;
+    }
+    if (n_digits == 0) return null;
+    const magnitude = @as(f64, @floatFromInt(digits)) / powers[n_fraction];
+    return if (negative) -magnitude else magnitude;
+}
+
+test "parsePlainDecimal agrees with std.fmt.parseFloat" {
+    for ([_][]const u8{ "1.00", "-21.198", "0.50", "-0.0", "0", "-0", "1", ".5", "5.", "-.5", "0.12345678901234", "123456789012345", "-17.062", "100.000" }) |text| {
+        const expected = try std.fmt.parseFloat(f64, text);
+        const actual = parsePlainDecimal(text).?;
+        try std.testing.expectEqual(@as(u64, @bitCast(expected)), @as(u64, @bitCast(actual)));
+    }
+    for ([_][]const u8{ "", "-", ".", "-.", "+1.5", "1e-1", "0.1234567890123456", "inf", "nan", "1.2.3", "--1", "1-", " 1" }) |text| {
+        try std.testing.expectEqual(@as(?f64, null), parsePlainDecimal(text));
+    }
+    var prng = std.Random.DefaultPrng.init(7);
+    var buffer: [24]u8 = undefined;
+    for (0..50000) |_| {
+        const whole = prng.random().uintLessThan(u32, 100000);
+        const fraction = prng.random().uintLessThan(u32, 1000);
+        const sign = if (prng.random().boolean()) "-" else "";
+        const text = try std.fmt.bufPrint(&buffer, "{s}{d}.{d:0>3}", .{ sign, whole, fraction });
+        const expected = try std.fmt.parseFloat(f64, text);
+        try std.testing.expectEqual(@as(u64, @bitCast(expected)), @as(u64, @bitCast(parsePlainDecimal(text).?)));
+    }
+}
+
 /// Parse a seq ID column value. Returns null when the column is absent or the
 /// value is CIF null ('.' or '?') or not an integer.
 fn parseSeqId(row_values: []const []const u8, col: ?usize) ?i32 {
     const seq_str = row_values[col orelse return null];
     if (cif.isNull(seq_str)) return null;
-    return std.fmt.parseInt(i32, seq_str, 10) catch null;
+    return parsePlainInt(i32, seq_str) orelse std.fmt.parseInt(i32, seq_str, 10) catch null;
+}
+
+/// The value of `std.fmt.parseInt` in base 10 for an optional minus sign and
+/// one to nine digits; null for anything else, which is left to it.
+fn parsePlainInt(comptime Int: type, s: []const u8) ?Int {
+    const negative = s.len > 0 and s[0] == '-';
+    if (negative and @typeInfo(Int).int.signedness == .unsigned) return null;
+    const digits = s[@intFromBool(negative)..];
+    if (digits.len == 0 or digits.len > 9) return null;
+    var magnitude: u32 = 0;
+    for (digits) |c| {
+        if (c < '0' or c > '9') return null;
+        magnitude = magnitude * 10 + (c - '0');
+    }
+    // At most 999,999,999, which fits both i32 and u32
+    const value: i64 = if (negative) -@as(i64, magnitude) else magnitude;
+    return @intCast(value);
+}
+
+test "parsePlainInt agrees with std.fmt.parseInt" {
+    for ([_][]const u8{ "0", "1", "-1", "-0", "42", "999999999", "-999999999", "007", "1234" }) |text| {
+        try std.testing.expectEqual(try std.fmt.parseInt(i32, text, 10), parsePlainInt(i32, text).?);
+    }
+    for ([_][]const u8{ "0", "1", "42", "999999999", "007" }) |text| {
+        try std.testing.expectEqual(try std.fmt.parseInt(u32, text, 10), parsePlainInt(u32, text).?);
+    }
+    for ([_][]const u8{ "", "-", "+1", "1_000", "1234567890", "12a", " 1", "1 ", "0x10", "--1" }) |text| {
+        try std.testing.expectEqual(@as(?i32, null), parsePlainInt(i32, text));
+    }
+    try std.testing.expectEqual(@as(?u32, null), parsePlainInt(u32, "-1"));
+    try std.testing.expectEqual(@as(?u32, null), parsePlainInt(u32, "-0"));
 }
 
 /// Case-insensitive string comparison

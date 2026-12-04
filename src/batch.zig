@@ -1178,6 +1178,8 @@ fn applyBuiltinClassifier(
         var needed: std.StringHashMapUnmanaged(void) = .empty;
         defer needed.deinit(input.allocator);
         for (0..n) |i| {
+            // The atoms of a residue follow each other: look a name up once
+            if (i > 0 and std.meta.eql(residues[i], residues[i - 1])) continue;
             const res = residues[i].slice();
             if (!classifier_ccd.CcdClassifier.isHardcoded(res)) {
                 try needed.put(input.allocator, res, {});
