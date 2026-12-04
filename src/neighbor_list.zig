@@ -574,6 +574,8 @@ pub fn NeighborListGen(comptime T: type) type {
             var cell_list = try CellListT.initWithDenseLimit(allocator, positions, cell_size, max_dense_cells);
             defer cell_list.deinit();
 
+            if (!cell_list.isSparse()) return initDenseScan(allocator, &cell_list, positions, radii, probe_radius);
+
             // Pass 1: count neighbor pairs
             const counts = try allocator.alloc(u32, n_atoms);
             defer allocator.free(counts);
@@ -598,6 +600,102 @@ pub fn NeighborListGen(comptime T: type) type {
             @memset(counts, 0);
             processNeighborPairs(T, .fill, cell_list, positions, radii, probe_radius, counts, neighbor_indices, offsets);
 
+            return Self{
+                .neighbor_indices = neighbor_indices,
+                .offsets = offsets,
+                .allocator = allocator,
+            };
+        }
+
+        /// Build the lists atom by atom from a dense grid. The atoms are copied in cell
+        /// order, so the three cells of a grid row that can hold neighbors of an atom are
+        /// one contiguous range, which is scanned four atoms at a time.
+        fn initDenseScan(
+            allocator: Allocator,
+            cell_list: *const CellListT,
+            positions: []const Vec,
+            radii: []const T,
+            probe_radius: T,
+        ) !Self {
+            const n_atoms = positions.len;
+            const V4 = @Vector(4, T);
+            const sorted = cell_list.atom_indices;
+
+            const coords = try allocator.alloc(T, 4 * n_atoms);
+            defer allocator.free(coords);
+            const sx = coords[0..n_atoms];
+            const sy = coords[n_atoms .. 2 * n_atoms];
+            const sz = coords[2 * n_atoms .. 3 * n_atoms];
+            const sr = coords[3 * n_atoms ..];
+            for (sorted, 0..) |a, k| {
+                sx[k] = positions[a].x;
+                sy[k] = positions[a].y;
+                sz[k] = positions[a].z;
+                sr[k] = radii[a];
+            }
+
+            const offsets = try allocator.alloc(u32, n_atoms + 1);
+            errdefer allocator.free(offsets);
+            offsets[0] = 0;
+
+            var list: std.ArrayList(u32) = .empty;
+            errdefer list.deinit(allocator);
+            try list.ensureTotalCapacity(allocator, n_atoms * 48);
+
+            const nx = cell_list.nx;
+            const ny = cell_list.ny;
+            const nz = cell_list.nz;
+            const two_probe = 2.0 * probe_radius;
+
+            for (positions, radii, 0..) |pos, r_i, i| {
+                const ix = axisCell(T, pos.x, cell_list.x_min, cell_list.cell_size, nx);
+                const iy = axisCell(T, pos.y, cell_list.y_min, cell_list.cell_size, ny);
+                const iz = axisCell(T, pos.z, cell_list.z_min, cell_list.cell_size, nz);
+                const x_lo = ix -| 1;
+                const x_hi = @min(ix + 1, nx - 1);
+                const self_index: u32 = @intCast(i);
+
+                var z = iz -| 1;
+                while (z <= @min(iz + 1, nz - 1)) : (z += 1) {
+                    var y = iy -| 1;
+                    while (y <= @min(iy + 1, ny - 1)) : (y += 1) {
+                        const row = (z * ny + y) * nx;
+                        const start: usize = cell_list.cell_offsets[row + x_lo];
+                        const end: usize = cell_list.cell_offsets[row + x_hi + 1];
+                        try list.ensureUnusedCapacity(allocator, end - start);
+                        const out = list.unusedCapacitySlice();
+                        var m: usize = 0;
+
+                        var k = start;
+                        while (k + 4 <= end) : (k += 4) {
+                            const dx = @as(V4, @splat(pos.x)) - @as(V4, sx[k..][0..4].*);
+                            const dy = @as(V4, @splat(pos.y)) - @as(V4, sy[k..][0..4].*);
+                            const dz = @as(V4, @splat(pos.z)) - @as(V4, sz[k..][0..4].*);
+                            const dist_sq = dx * dx + dy * dy + dz * dz;
+                            const cutoff = (@as(V4, @splat(r_i)) + @as(V4, sr[k..][0..4].*)) + @as(V4, @splat(two_probe));
+                            const near = dist_sq < cutoff * cutoff;
+                            inline for (0..4) |lane| {
+                                const other = sorted[k + lane];
+                                out[m] = other;
+                                m += @intFromBool(near[lane] and other != self_index);
+                            }
+                        }
+                        while (k < end) : (k += 1) {
+                            const dx = pos.x - sx[k];
+                            const dy = pos.y - sy[k];
+                            const dz = pos.z - sz[k];
+                            const cutoff = (r_i + sr[k]) + two_probe;
+                            const other = sorted[k];
+                            out[m] = other;
+                            m += @intFromBool(dx * dx + dy * dy + dz * dz < cutoff * cutoff and other != self_index);
+                        }
+                        list.items.len += m;
+                    }
+                }
+                offsets[i + 1] = @intCast(list.items.len);
+            }
+
+            const neighbor_indices = try list.toOwnedSlice(allocator);
             return Self{
                 .neighbor_indices = neighbor_indices,
                 .offsets = offsets,
