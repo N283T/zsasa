@@ -546,7 +546,19 @@ pub fn NeighborListGen(comptime T: type) type {
             radii: []const T,
             probe_radius: T,
         ) !Self {
-            return initWithDenseLimit(allocator, positions, radii, probe_radius, maxDenseCells(positions.len));
+            return initWithDenseLimit(allocator, positions, radii, probe_radius, maxDenseCells(positions.len), 1);
+        }
+
+        /// Same lists as `init`, built on up to `n_threads` threads when the grid is dense
+        /// and there are enough atoms for that to pay.
+        pub fn initParallel(
+            allocator: Allocator,
+            positions: []const Vec,
+            radii: []const T,
+            probe_radius: T,
+            n_threads: usize,
+        ) !Self {
+            return initWithDenseLimit(allocator, positions, radii, probe_radius, maxDenseCells(positions.len), n_threads);
         }
 
         /// Same as `init` with an explicit limit on the size of a dense grid.
@@ -557,6 +569,7 @@ pub fn NeighborListGen(comptime T: type) type {
             radii: []const T,
             probe_radius: T,
             max_dense_cells: usize,
+            n_threads: usize,
         ) !Self {
             const n_atoms = positions.len;
             if (n_atoms == 0) return error.NoAtoms;
@@ -574,7 +587,7 @@ pub fn NeighborListGen(comptime T: type) type {
             var cell_list = try CellListT.initWithDenseLimit(allocator, positions, cell_size, max_dense_cells);
             defer cell_list.deinit();
 
-            if (!cell_list.isSparse()) return initDenseScan(allocator, &cell_list, positions, radii, probe_radius);
+            if (!cell_list.isSparse()) return initDenseScan(allocator, &cell_list, positions, radii, probe_radius, n_threads);
 
             // Pass 1: count neighbor pairs
             const counts = try allocator.alloc(u32, n_atoms);
@@ -607,6 +620,86 @@ pub fn NeighborListGen(comptime T: type) type {
             };
         }
 
+        /// Atoms in cell order, for scanning the neighbors of one atom at a time.
+        const Scan = struct {
+            cell_list: *const CellListT,
+            positions: []const Vec,
+            radii: []const T,
+            /// Coordinates and radii in the order of `cell_list.atom_indices`
+            sx: []const T,
+            sy: []const T,
+            sz: []const T,
+            sr: []const T,
+            two_probe: T,
+
+            /// Append the neighbors of the atoms `first..last` to `list` and set
+            /// `ends[i - first]` to the length of the list after atom `i`.
+            inline fn atoms(self: Scan, allocator: Allocator, list: *std.ArrayList(u32), first: usize, last: usize, ends: []u32) !void {
+                const V4 = @Vector(4, T);
+                const cell_list = self.cell_list;
+                const sorted = cell_list.atom_indices;
+                const sx = self.sx;
+                const sy = self.sy;
+                const sz = self.sz;
+                const sr = self.sr;
+                const nx = cell_list.nx;
+                const ny = cell_list.ny;
+                const nz = cell_list.nz;
+                const two_probe = self.two_probe;
+
+                for (self.positions[first..last], self.radii[first..last], first.., ends) |pos, r_i, i, *end_of_atom| {
+                    const ix = axisCell(T, pos.x, cell_list.x_min, cell_list.cell_size, nx);
+                    const iy = axisCell(T, pos.y, cell_list.y_min, cell_list.cell_size, ny);
+                    const iz = axisCell(T, pos.z, cell_list.z_min, cell_list.cell_size, nz);
+                    const x_lo = ix -| 1;
+                    const x_hi = @min(ix + 1, nx - 1);
+                    const self_index: u32 = @intCast(i);
+
+                    var z = iz -| 1;
+                    while (z <= @min(iz + 1, nz - 1)) : (z += 1) {
+                        var y = iy -| 1;
+                        while (y <= @min(iy + 1, ny - 1)) : (y += 1) {
+                            const row = (z * ny + y) * nx;
+                            const start: usize = cell_list.cell_offsets[row + x_lo];
+                            const end: usize = cell_list.cell_offsets[row + x_hi + 1];
+                            try list.ensureUnusedCapacity(allocator, end - start);
+                            const out = list.unusedCapacitySlice();
+                            var m: usize = 0;
+
+                            var k = start;
+                            while (k + 4 <= end) : (k += 4) {
+                                const dx = @as(V4, @splat(pos.x)) - @as(V4, sx[k..][0..4].*);
+                                const dy = @as(V4, @splat(pos.y)) - @as(V4, sy[k..][0..4].*);
+                                const dz = @as(V4, @splat(pos.z)) - @as(V4, sz[k..][0..4].*);
+                                const dist_sq = dx * dx + dy * dy + dz * dz;
+                                const cutoff = (@as(V4, @splat(r_i)) + @as(V4, sr[k..][0..4].*)) + @as(V4, @splat(two_probe));
+                                const near = dist_sq < cutoff * cutoff;
+                                inline for (0..4) |lane| {
+                                    const other = sorted[k + lane];
+                                    out[m] = other;
+                                    m += @intFromBool(near[lane] and other != self_index);
+                                }
+                            }
+                            while (k < end) : (k += 1) {
+                                const dx = pos.x - sx[k];
+                                const dy = pos.y - sy[k];
+                                const dz = pos.z - sz[k];
+                                const cutoff = (r_i + sr[k]) + two_probe;
+                                const other = sorted[k];
+                                out[m] = other;
+                                m += @intFromBool(dx * dx + dy * dy + dz * dz < cutoff * cutoff and other != self_index);
+                            }
+                            list.items.len += m;
+                        }
+                    }
+                    end_of_atom.* = std.math.cast(u32, list.items.len) orelse return error.OutOfMemory;
+                }
+            }
+        };
+
+        /// Fewest atoms for which the lists are built on several threads.
+        const min_parallel_atoms = 20_000;
+
         /// Build the lists atom by atom from a dense grid. The atoms are copied in cell
         /// order, so the three cells of a grid row that can hold neighbors of an atom are
         /// one contiguous range, which is scanned four atoms at a time.
@@ -616,9 +709,9 @@ pub fn NeighborListGen(comptime T: type) type {
             positions: []const Vec,
             radii: []const T,
             probe_radius: T,
+            n_threads: usize,
         ) !Self {
             const n_atoms = positions.len;
-            const V4 = @Vector(4, T);
             const sorted = cell_list.atom_indices;
 
             const coords = try allocator.alloc(T, 4 * n_atoms);
@@ -633,67 +726,30 @@ pub fn NeighborListGen(comptime T: type) type {
                 sz[k] = positions[a].z;
                 sr[k] = radii[a];
             }
+            const scan = Scan{
+                .cell_list = cell_list,
+                .positions = positions,
+                .radii = radii,
+                .sx = sx,
+                .sy = sy,
+                .sz = sz,
+                .sr = sr,
+                .two_probe = 2.0 * probe_radius,
+            };
 
             const offsets = try allocator.alloc(u32, n_atoms + 1);
             errdefer allocator.free(offsets);
             offsets[0] = 0;
 
+            if (n_threads > 1 and n_atoms >= min_parallel_atoms) {
+                const neighbor_indices = try scanParallel(allocator, scan, offsets, n_threads);
+                return Self{ .neighbor_indices = neighbor_indices, .offsets = offsets, .allocator = allocator };
+            }
+
             var list: std.ArrayList(u32) = .empty;
             errdefer list.deinit(allocator);
             try list.ensureTotalCapacity(allocator, n_atoms * 48);
-
-            const nx = cell_list.nx;
-            const ny = cell_list.ny;
-            const nz = cell_list.nz;
-            const two_probe = 2.0 * probe_radius;
-
-            for (positions, radii, 0..) |pos, r_i, i| {
-                const ix = axisCell(T, pos.x, cell_list.x_min, cell_list.cell_size, nx);
-                const iy = axisCell(T, pos.y, cell_list.y_min, cell_list.cell_size, ny);
-                const iz = axisCell(T, pos.z, cell_list.z_min, cell_list.cell_size, nz);
-                const x_lo = ix -| 1;
-                const x_hi = @min(ix + 1, nx - 1);
-                const self_index: u32 = @intCast(i);
-
-                var z = iz -| 1;
-                while (z <= @min(iz + 1, nz - 1)) : (z += 1) {
-                    var y = iy -| 1;
-                    while (y <= @min(iy + 1, ny - 1)) : (y += 1) {
-                        const row = (z * ny + y) * nx;
-                        const start: usize = cell_list.cell_offsets[row + x_lo];
-                        const end: usize = cell_list.cell_offsets[row + x_hi + 1];
-                        try list.ensureUnusedCapacity(allocator, end - start);
-                        const out = list.unusedCapacitySlice();
-                        var m: usize = 0;
-
-                        var k = start;
-                        while (k + 4 <= end) : (k += 4) {
-                            const dx = @as(V4, @splat(pos.x)) - @as(V4, sx[k..][0..4].*);
-                            const dy = @as(V4, @splat(pos.y)) - @as(V4, sy[k..][0..4].*);
-                            const dz = @as(V4, @splat(pos.z)) - @as(V4, sz[k..][0..4].*);
-                            const dist_sq = dx * dx + dy * dy + dz * dz;
-                            const cutoff = (@as(V4, @splat(r_i)) + @as(V4, sr[k..][0..4].*)) + @as(V4, @splat(two_probe));
-                            const near = dist_sq < cutoff * cutoff;
-                            inline for (0..4) |lane| {
-                                const other = sorted[k + lane];
-                                out[m] = other;
-                                m += @intFromBool(near[lane] and other != self_index);
-                            }
-                        }
-                        while (k < end) : (k += 1) {
-                            const dx = pos.x - sx[k];
-                            const dy = pos.y - sy[k];
-                            const dz = pos.z - sz[k];
-                            const cutoff = (r_i + sr[k]) + two_probe;
-                            const other = sorted[k];
-                            out[m] = other;
-                            m += @intFromBool(dx * dx + dy * dy + dz * dz < cutoff * cutoff and other != self_index);
-                        }
-                        list.items.len += m;
-                    }
-                }
-                offsets[i + 1] = @intCast(list.items.len);
-            }
+            try scan.atoms(allocator, &list, 0, n_atoms, offsets[1..]);
 
             const neighbor_indices = try list.toOwnedSlice(allocator);
             return Self{
@@ -701,6 +757,82 @@ pub fn NeighborListGen(comptime T: type) type {
                 .offsets = offsets,
                 .allocator = allocator,
             };
+        }
+
+        /// A contiguous range of atoms scanned by one thread into its own list.
+        const Chunk = struct {
+            first: usize,
+            last: usize,
+            list: std.ArrayList(u32) = .empty,
+            /// Where the list goes in the final array
+            base: usize = 0,
+            failed: bool = false,
+        };
+
+        const ParallelScan = struct {
+            scan: Scan,
+            chunks: []Chunk,
+            offsets: []u32,
+            neighbor_indices: []u32 = &.{},
+
+            /// The lists of the chunks are short-lived and filled from several threads
+            const chunk_allocator = std.heap.smp_allocator;
+
+            fn scanChunks(self: *ParallelScan, first: usize, last: usize) void {
+                for (self.chunks[first..last]) |*chunk| {
+                    const n = chunk.last - chunk.first;
+                    chunk.list.ensureTotalCapacity(chunk_allocator, n * 48) catch {
+                        chunk.failed = true;
+                        continue;
+                    };
+                    self.scan.atoms(chunk_allocator, &chunk.list, chunk.first, chunk.last, self.offsets[chunk.first + 1 .. chunk.last + 1]) catch {
+                        chunk.failed = true;
+                    };
+                }
+            }
+
+            fn placeChunks(self: *ParallelScan, first: usize, last: usize) void {
+                for (self.chunks[first..last]) |*chunk| {
+                    @memcpy(self.neighbor_indices[chunk.base..][0..chunk.list.items.len], chunk.list.items);
+                    const base: u32 = @intCast(chunk.base);
+                    for (self.offsets[chunk.first + 1 .. chunk.last + 1]) |*offset| offset.* += base;
+                    chunk.list.clearAndFree(chunk_allocator);
+                }
+            }
+
+            fn noResult(_: []const void) void {}
+        };
+
+        /// The scan of `initDenseScan` on several threads: each scans contiguous ranges of
+        /// atoms into lists of their own, which are then copied one after the other, so the
+        /// result is the one of a single scan. Fills `offsets` and returns the neighbors.
+        fn scanParallel(allocator: Allocator, scan: Scan, offsets: []u32, n_threads: usize) ![]u32 {
+            const thread_pool = @import("thread_pool.zig");
+            const n_atoms = scan.positions.len;
+            const n_chunks = @min(n_threads * 8, n_atoms / 1024);
+            const chunks = try allocator.alloc(Chunk, n_chunks);
+            defer allocator.free(chunks);
+            for (chunks, 0..) |*chunk, c| {
+                chunk.* = .{ .first = c * n_atoms / n_chunks, .last = (c + 1) * n_atoms / n_chunks };
+            }
+            defer for (chunks) |*chunk| chunk.list.deinit(ParallelScan.chunk_allocator);
+
+            var state = ParallelScan{ .scan = scan, .chunks = chunks, .offsets = offsets };
+            try thread_pool.parallelFor(*ParallelScan, void, allocator, n_threads, ParallelScan.scanChunks, &state, n_chunks, 1, ParallelScan.noResult);
+
+            var total: usize = 0;
+            for (chunks) |*chunk| {
+                if (chunk.failed) return error.OutOfMemory;
+                chunk.base = total;
+                total += chunk.list.items.len;
+            }
+            // Offsets are 32-bit
+            if (total > std.math.maxInt(u32)) return error.OutOfMemory;
+
+            state.neighbor_indices = try allocator.alloc(u32, total);
+            errdefer allocator.free(state.neighbor_indices);
+            try thread_pool.parallelFor(*ParallelScan, void, allocator, n_threads, ParallelScan.placeChunks, &state, n_chunks, 1, ParallelScan.noResult);
+            return state.neighbor_indices;
         }
 
         pub fn deinit(self: *Self) void {
@@ -1387,13 +1519,13 @@ test "NeighborList - sparse and dense layouts give identical lists" {
         for (layouts, 0..) |centers, layout_idx| {
             fillClusters(T, 1000 + layout_idx, centers, 18.0, &positions, &radii);
 
-            var dense = try NeighborListGen(T).initWithDenseLimit(allocator, &positions, &radii, 1.4, std.math.maxInt(usize));
+            var dense = try NeighborListGen(T).initWithDenseLimit(allocator, &positions, &radii, 1.4, std.math.maxInt(usize), 1);
             defer dense.deinit();
             try expectMatchesBruteForce(T, dense, &positions, &radii, 1.4);
 
             // Same neighbors in the same order, whatever the limit
             for ([_]usize{ 0, 1, 27, 1000 }) |max_dense_cells| {
-                var neighbor_list = try NeighborListGen(T).initWithDenseLimit(allocator, &positions, &radii, 1.4, max_dense_cells);
+                var neighbor_list = try NeighborListGen(T).initWithDenseLimit(allocator, &positions, &radii, 1.4, max_dense_cells, 1);
                 defer neighbor_list.deinit();
                 try std.testing.expectEqualSlices(u32, dense.offsets, neighbor_list.offsets);
                 try std.testing.expectEqualSlices(u32, dense.neighbor_indices, neighbor_list.neighbor_indices);
@@ -1449,6 +1581,38 @@ test "NeighborList - a stray distant atom does not change the other neighbor lis
         try std.testing.expectEqual(@as(usize, 0), with_stray.getNeighbors(n_compact).len);
         for (0..n_compact) |i| {
             try std.testing.expectEqualSlices(u32, compact.getNeighbors(i), with_stray.getNeighbors(i));
+        }
+    }
+}
+
+test "NeighborList - built on several threads it is the list of one thread" {
+    const allocator = std.testing.allocator;
+
+    inline for (.{ f32, f64 }) |T| {
+        const Vec = Vec3Gen(T);
+        const List = NeighborListGen(T);
+        // Enough atoms for the parallel scan, at about the density of a protein
+        const n = List.min_parallel_atoms + 1234;
+        const positions = try allocator.alloc(Vec, n);
+        defer allocator.free(positions);
+        const radii = try allocator.alloc(T, n);
+        defer allocator.free(radii);
+        var prng = std.Random.DefaultPrng.init(42);
+        const random = prng.random();
+        for (positions, radii) |*p, *r| {
+            p.* = .{ .x = random.float(T) * 75.0, .y = random.float(T) * 75.0, .z = random.float(T) * 75.0 };
+            r.* = 1.0 + random.float(T);
+        }
+
+        var serial = try List.init(allocator, positions, radii, 1.4);
+        defer serial.deinit();
+        try std.testing.expect(serial.neighbor_indices.len > n);
+
+        for ([_]usize{ 1, 2, 3, 8, 64 }) |n_threads| {
+            var parallel = try List.initParallel(allocator, positions, radii, 1.4, n_threads);
+            defer parallel.deinit();
+            try std.testing.expectEqualSlices(u32, serial.offsets, parallel.offsets);
+            try std.testing.expectEqualSlices(u32, serial.neighbor_indices, parallel.neighbor_indices);
         }
     }
 }

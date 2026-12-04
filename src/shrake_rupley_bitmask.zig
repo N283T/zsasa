@@ -410,7 +410,7 @@ pub fn calculateSasaParallel(
     }
 
     // Build neighbor list
-    var neighbor_list_data = try NeighborList.init(allocator, positions, input.r, config.probe_radius);
+    var neighbor_list_data = try NeighborList.initParallel(allocator, positions, input.r, config.probe_radius, actual_threads);
     defer neighbor_list_data.deinit();
 
     // Pre-compute (r[j] + probe_radius)² for each atom
@@ -1135,7 +1135,7 @@ pub fn ShrakeRupleyBitmaskGen(comptime T: type) type {
             const positions = atoms.positions;
             const radii = atoms.radii;
 
-            var neighbor_list_data = try NList.init(allocator, positions, radii, config.probe_radius);
+            var neighbor_list_data = try NList.initParallel(allocator, positions, radii, config.probe_radius, actual_threads);
             defer neighbor_list_data.deinit();
 
             const radii_with_probe_sq = try allocator.alloc(T, n_atoms);
@@ -1199,7 +1199,7 @@ pub fn ShrakeRupleyBitmaskGen(comptime T: type) type {
             const positions = atoms.positions;
             const radii = atoms.radii;
 
-            var neighbor_list_data = try NList.init(allocator, positions, radii, config.probe_radius);
+            var neighbor_list_data = try NList.initParallel(allocator, positions, radii, config.probe_radius, actual_threads);
             defer neighbor_list_data.deinit();
 
             const radii_with_probe_sq = try allocator.alloc(T, n_atoms);

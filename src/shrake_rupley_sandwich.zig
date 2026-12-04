@@ -607,7 +607,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
             const positions = atoms.positions;
             const radii = atoms.radii;
 
-            var neighbor_list_data = try NList.init(allocator, positions, radii, config.probe_radius);
+            var neighbor_list_data = try NList.initParallel(allocator, positions, radii, config.probe_radius, if (n_threads == 0) std.Thread.getCpuCount() catch 1 else n_threads);
             defer neighbor_list_data.deinit();
 
             const radii_with_probe_sq = try allocator.alloc(T, n_atoms);
