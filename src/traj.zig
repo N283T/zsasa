@@ -812,8 +812,8 @@ fn convertRadii(comptime T: type, allocator: Allocator, radii: []const f64) ![]T
     return out;
 }
 
-/// Worker of the batch path. Each thread processes the frames at indices
-/// thread_id, thread_id + n_threads, ... of the batch.
+/// Worker of the batch path. Each thread claims the next unclaimed frame of
+/// the batch until none is left.
 fn BatchWorker(comptime T: type) type {
     return struct {
         const Self = @This();
@@ -828,8 +828,10 @@ fn BatchWorker(comptime T: type) type {
         sasa: FrameSasa,
         error_flag: *std.atomic.Value(bool),
         error_msg: *[128]u8,
-        thread_id: usize,
-        n_threads: usize,
+        /// Next unclaimed frame of the batch. Workers claim frames one at a
+        /// time, so a slow core takes fewer frames instead of holding up the
+        /// batch.
+        next: *std.atomic.Value(usize),
 
         /// Set the error flag and store a message (first writer wins).
         fn fail(self: Self, comptime fmt: []const u8, fmt_args: anytype) void {
@@ -846,9 +848,10 @@ fn BatchWorker(comptime T: type) type {
             defer arena.deinit();
             const thread_alloc = arena.allocator();
 
-            var batch_idx = self.thread_id;
-            while (batch_idx < self.batch_count) : (batch_idx += self.n_threads) {
+            while (true) {
                 if (self.error_flag.load(.acquire)) return;
+                const batch_idx = self.next.fetchAdd(1, .monotonic);
+                if (batch_idx >= self.batch_count) return;
 
                 const frame = self.frame_data[batch_idx];
                 const atoms = types.AtomsGen(T){
@@ -1423,55 +1426,56 @@ fn runBatchParallel(
     const radii = try convertRadii(T, allocator, topology.r);
     defer allocator.free(radii);
 
-    // Pre-allocate batch buffers
-    const positions = try allocator.alloc(types.Vec3Gen(T), batch_size * natoms);
+    // Two sets of batch buffers: while the workers compute one batch, this
+    // thread reads the next one into the other set.
+    const positions = try allocator.alloc(types.Vec3Gen(T), 2 * batch_size * natoms);
     defer allocator.free(positions);
-    const frame_data = try allocator.alloc(FrameData, batch_size);
+    const frame_data = try allocator.alloc(FrameData, 2 * batch_size);
     defer allocator.free(frame_data);
     const frame_results = try allocator.alloc(FrameResult, batch_size);
     defer allocator.free(frame_results);
+    const threads = try allocator.alloc(std.Thread, n_threads);
+    defer allocator.free(threads);
+
+    var side: usize = 0;
+    var read_result = readBatch(
+        T,
+        reader,
+        positions[0 .. batch_size * natoms],
+        frame_data[0..batch_size],
+        batch_size,
+        natoms,
+        atom_indices,
+        frame_idx,
+        args,
+    );
 
     while (true) {
-        // Phase 1: Read batch of frames (sequential, with filtering)
-        const read_result = readBatch(
-            T,
-            reader,
-            positions,
-            frame_data,
-            batch_size,
-            natoms,
-            atom_indices,
-            frame_idx,
-            args,
-        );
-
         if (read_result.count == 0) {
             if (read_result.read_error) |err| return err;
             break;
         }
         @memset(frame_results[0..read_result.count], .{});
 
-        // Phase 2: Compute batch (parallel, frame-level distribution)
+        // Compute the batch (parallel, one frame at a time per worker)
         const thread_count = @min(n_threads, read_result.count);
         var error_flag = std.atomic.Value(bool).init(false);
         var error_msg: [128]u8 = @splat(0);
-
-        const threads = try allocator.alloc(std.Thread, thread_count);
-        defer allocator.free(threads);
+        var next = std.atomic.Value(usize).init(0);
+        const batch_frames = frame_data[side * batch_size ..][0..batch_size];
 
         for (0..thread_count) |i| {
             threads[i] = std.Thread.spawn(.{}, BatchWorker(T).run, .{BatchWorker(T){
-                .positions = positions,
+                .positions = positions[side * batch_size * natoms ..][0 .. batch_size * natoms],
                 .radii = radii,
-                .frame_data = frame_data,
+                .frame_data = batch_frames,
                 .results = frame_results,
                 .batch_count = read_result.count,
                 .natoms = natoms,
                 .sasa = sasa,
                 .error_flag = &error_flag,
                 .error_msg = &error_msg,
-                .thread_id = i,
-                .n_threads = thread_count,
+                .next = &next,
             }}) catch {
                 error_flag.store(true, .release);
                 for (threads[0..i]) |thread| {
@@ -1481,12 +1485,26 @@ fn runBatchParallel(
             };
         }
 
+        // Meanwhile, read the next batch into the other buffers
+        const other = 1 - side;
+        const next_read: BatchRead = if (read_result.eof) .{ .count = 0, .eof = true } else readBatch(
+            T,
+            reader,
+            positions[other * batch_size * natoms ..][0 .. batch_size * natoms],
+            frame_data[other * batch_size ..][0..batch_size],
+            batch_size,
+            natoms,
+            atom_indices,
+            frame_idx,
+            args,
+        );
+
         // Wait for all threads to complete
         for (threads[0..thread_count]) |thread| {
             thread.join();
         }
 
-        // Phase 3: Write results (sequential, in frame order). When a worker
+        // Write results (sequential, in frame order). When a worker
         // failed, the frames before the first unfinished one are still written
         // so the output stays a gap-free prefix of the trajectory.
         var completed: usize = 0;
@@ -1517,6 +1535,8 @@ fn runBatchParallel(
         if (read_result.read_error) |err| return err;
 
         if (read_result.eof) break;
+        read_result = next_read;
+        side = other;
     }
 }
 
