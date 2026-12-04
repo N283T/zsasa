@@ -1470,13 +1470,21 @@ fn buildPerChainSummaries(
     var num_chains: usize = 0;
     var overflow = false;
 
+    // The atoms of a chain follow each other, so the summary found for an
+    // atom (or that there is none) holds for the next atoms of the same chain
+    var found_idx: ?usize = null;
+
     for (chain_ids, 0..) |chain_id, i| {
         const full = if (chain_ids_full) |full_ids| full_ids[i] else null;
-        var found_idx: ?usize = null;
-        for (summaries[0..num_chains], 0..) |summary, j| {
-            if (sameChainSummary(summary, chain_id, full)) {
-                found_idx = j;
-                break;
+        const same_as_previous = i > 0 and std.meta.eql(chain_id, chain_ids[i - 1]) and
+            (chain_ids_full == null or std.mem.eql(u8, full.?, chain_ids_full.?[i - 1]));
+        if (!same_as_previous) {
+            found_idx = null;
+            for (summaries[0..num_chains], 0..) |summary, j| {
+                if (sameChainSummary(summary, chain_id, full)) {
+                    found_idx = j;
+                    break;
+                }
             }
         }
 
@@ -1490,6 +1498,7 @@ fn buildPerChainSummaries(
                 .area = atom_areas[i],
                 .atom_count = 1,
             };
+            found_idx = num_chains;
             num_chains += 1;
         } else {
             overflow = true;
