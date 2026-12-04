@@ -16,6 +16,7 @@ const pdb_parser = @import("pdb_parser.zig");
 const shrake_rupley = @import("shrake_rupley.zig");
 const shrake_rupley_bitmask = @import("shrake_rupley_bitmask.zig");
 const bitmask_lut = @import("bitmask_lut.zig");
+const shrake_rupley_sandwich = @import("shrake_rupley_sandwich.zig");
 const lee_richards = @import("lee_richards.zig");
 const types = @import("types.zig");
 const classifier = @import("classifier.zig");
@@ -81,6 +82,9 @@ pub const CalcArgs = struct {
     polar: bool = false, // Show polar/nonpolar SASA summary
     use_bitmask: bool = false, // Use bitmask LUT optimization for SR (n_points must be 1..1024)
     bitmask_correction: bool = false, // Experimental exposed-fraction correction for bitmask SR
+    bitmask_exact: bool = false, // Experimental: lookup table as a filter, exact SR result
+    bitmask_exact_res: u32 = 24,
+    bitmask_exact_bins: u32 = 128,
     bitmask_correction_coeff: f64 = shrake_rupley_bitmask.default_bitmask_correction_coeff,
     ccd_path: ?[]const u8 = null, // External CCD dictionary file (.zsdc or .cif[.gz|.zst])
     sdf_paths: SdfPathList = .{}, // --sdf=PATH (up to 16)
@@ -616,6 +620,15 @@ pub fn parseArgs(args: []const []const u8, start_idx: usize) CalcArgs {
         else if (std.mem.eql(u8, arg, "--use-bitmask")) {
             result.use_bitmask = true;
             result.use_bitmask_explicit = true;
+        }
+        // --bitmask-exact[=RES,BINS] (experimental)
+        else if (std.mem.eql(u8, arg, "--bitmask-exact")) {
+            result.bitmask_exact = true;
+        } else if (std.mem.startsWith(u8, arg, "--bitmask-exact=")) {
+            result.bitmask_exact = true;
+            var it = std.mem.splitScalar(u8, arg["--bitmask-exact=".len..], ',');
+            result.bitmask_exact_res = std.fmt.parseInt(u32, it.next() orelse "", 10) catch 0;
+            result.bitmask_exact_bins = std.fmt.parseInt(u32, it.next() orelse "", 10) catch 0;
         }
         // --bitmask-correction
         else if (std.mem.eql(u8, arg, "--bitmask-correction")) {
@@ -1868,7 +1881,15 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, args: CalcArgs) !void {
                     .n_points = effective_args.n_points,
                     .probe_radius = effective_args.probe_radius,
                 };
-                break :blk if (effective_args.use_bitmask) bitmask_blk: {
+                break :blk if (effective_args.bitmask_exact)
+                    shrake_rupley_sandwich.ShrakeRupleySandwichGen(f64).calculateSasa(allocator, input, config, effective_args.n_threads, .{
+                        .dir_resolution = effective_args.bitmask_exact_res,
+                        .angle_bins = effective_args.bitmask_exact_bins,
+                    }, null) catch |err| {
+                        std.debug.print("Error calculating SASA: {s}\n", .{@errorName(err)});
+                        std.process.exit(1);
+                    }
+                else if (effective_args.use_bitmask) bitmask_blk: {
                     const correction = shrake_rupley_bitmask.BitmaskCorrectionGen(f64){
                         .enabled = effective_args.bitmask_correction,
                         .coeff = effective_args.bitmask_correction_coeff,
@@ -1922,7 +1943,15 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, args: CalcArgs) !void {
                         .n_points = effective_args.n_points,
                         .probe_radius = @floatCast(effective_args.probe_radius),
                     };
-                    break :inner if (effective_args.use_bitmask) bitmask_inner: {
+                    break :inner if (effective_args.bitmask_exact)
+                        shrake_rupley_sandwich.ShrakeRupleySandwichGen(f32).calculateSasa(allocator, input, config, effective_args.n_threads, .{
+                            .dir_resolution = effective_args.bitmask_exact_res,
+                            .angle_bins = effective_args.bitmask_exact_bins,
+                        }, null) catch |err| {
+                            std.debug.print("Error calculating SASA: {s}\n", .{@errorName(err)});
+                            std.process.exit(1);
+                        }
+                    else if (effective_args.use_bitmask) bitmask_inner: {
                         const correction = shrake_rupley_bitmask.BitmaskCorrectionGen(f32){
                             .enabled = effective_args.bitmask_correction,
                             .coeff = @floatCast(effective_args.bitmask_correction_coeff),

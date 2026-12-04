@@ -3,6 +3,7 @@ const types = @import("types.zig");
 const test_points = @import("test_points.zig");
 const neighbor_list = @import("neighbor_list.zig");
 const bitmask_lut = @import("bitmask_lut.zig");
+const shrake_rupley_sandwich = @import("shrake_rupley_sandwich.zig");
 const thread_pool = @import("thread_pool.zig");
 const test_support = @import("test_support.zig");
 
@@ -908,6 +909,9 @@ pub fn ShrakeRupleyBitmaskGen(comptime T: type) type {
             lut: *const Lut,
             correction: Correction,
         ) !Result {
+            if (lut.sandwich) |*sandwich| {
+                return shrake_rupley_sandwich.ShrakeRupleySandwichGen(T).calculateSasaAtomsWithLut(allocator, atoms, config, 1, sandwich, null);
+            }
             const n_atoms = atoms.atomCount();
 
             const positions = atoms.positions;
@@ -1119,6 +1123,9 @@ pub fn ShrakeRupleyBitmaskGen(comptime T: type) type {
             lut: *const Lut,
             correction: Correction,
         ) !Result {
+            if (lut.sandwich) |*sandwich| {
+                return shrake_rupley_sandwich.ShrakeRupleySandwichGen(T).calculateSasaAtomsWithLut(allocator, atoms, config, n_threads, sandwich, null);
+            }
             const n_atoms = atoms.atomCount();
             const actual_threads = if (n_threads == 0)
                 try std.Thread.getCpuCount()

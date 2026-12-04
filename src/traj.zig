@@ -123,6 +123,7 @@ pub const TrajArgs = struct {
     batch_size: u32 = 0, // Frames per batch for parallel processing (0 = auto)
     use_bitmask: bool = false, // Use bitmask LUT optimization for SR (n_points must be 1..1024)
     bitmask_lut_mode: BitmaskLutMode = .single,
+    bitmask_exact: bool = false, // Experimental: lookup table as a filter, exact SR result
     bitmask_correction: bool = false, // Experimental exposed-fraction correction for bitmask SR
     bitmask_correction_coeff: f64 = shrake_rupley_bitmask.default_bitmask_correction_coeff,
     quiet: bool = false,
@@ -395,6 +396,9 @@ fn parseArgsChecked(args: []const []const u8, start_idx: usize) ArgError!TrajArg
                     return error.InvalidArgument;
                 }
                 result.model_num = try parseModelNumber(args[i]);
+            } else if (std.mem.eql(u8, arg, "--bitmask-exact")) {
+                result.bitmask_exact = true;
+                result.use_bitmask = true;
             } else if (std.mem.eql(u8, arg, "--use-bitmask")) {
                 result.use_bitmask = true;
             } else if (std.mem.startsWith(u8, arg, "--bitmask-lut-mode=")) {
@@ -666,8 +670,14 @@ const TrajLuts = struct {
         switch (args.bitmask_lut_mode) {
             .per_frame => return .{},
             .single => return switch (args.precision) {
-                .f64 => .{ .lut_f64 = try bitmask_lut.BitmaskLut.init(allocator, args.n_points) },
-                .f32 => .{ .lut_f32 = try bitmask_lut.BitmaskLutGen(f32).init(allocator, args.n_points) },
+                .f64 => .{ .lut_f64 = if (args.bitmask_exact)
+                    try bitmask_lut.BitmaskLut.initExact(allocator, args.n_points, .{})
+                else
+                    try bitmask_lut.BitmaskLut.init(allocator, args.n_points) },
+                .f32 => .{ .lut_f32 = if (args.bitmask_exact)
+                    try bitmask_lut.BitmaskLutGen(f32).initExact(allocator, args.n_points, .{})
+                else
+                    try bitmask_lut.BitmaskLutGen(f32).init(allocator, args.n_points) },
             },
             .cycle => {
                 var luts = TrajLuts{

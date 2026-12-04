@@ -1,0 +1,699 @@
+//! Exact Shrake-Rupley with a bitmask lookup table used as a conservative filter.
+//!
+//! The plain bitmask mode snaps each neighbor direction to the center of an
+//! octahedral grid cell, which shifts every occlusion cap by up to several
+//! degrees and biases the total area. Here the table stores two masks per
+//! (direction cell, cosine bin):
+//!
+//!   - `inner`: test points occluded for every direction in the cell and every
+//!     threshold in the bin,
+//!   - `outer`: test points occluded for at least one of them.
+//!
+//! Points in `inner` are cleared with a bitwise operation. Points in
+//! `outer & ~inner` that are still visible are decided with the same distance
+//! test as the exact kernel. The lookup-table resolution therefore changes
+//! only the speed, never the result.
+
+const std = @import("std");
+const types = @import("types.zig");
+const test_points = @import("test_points.zig");
+const neighbor_list = @import("neighbor_list.zig");
+const bitmask_lut = @import("bitmask_lut.zig");
+const thread_pool = @import("thread_pool.zig");
+const shrake_rupley = @import("shrake_rupley.zig");
+
+const Allocator = std.mem.Allocator;
+const AtomInput = types.AtomInput;
+const max_words = bitmask_lut.max_words;
+
+pub const Options = struct {
+    /// Direction cells per axis of the octahedral grid. Must be even, so that
+    /// the fold lines of the octahedral map run along cell edges and diagonals.
+    dir_resolution: u32 = 24,
+    /// Number of cosine-threshold bins.
+    angle_bins: u32 = 128,
+};
+
+pub fn SandwichLutGen(comptime T: type) type {
+    const Vec = types.Vec3Gen(T);
+
+    return struct {
+        const Self = @This();
+
+        /// Slack on angles (radians) and cosines for the rounding of the
+        /// kernel's own arithmetic. The exact kernel places each test point
+        /// with one rounded addition to the atom position, so in f32 the slack
+        /// has to cover the spacing of coordinates far from the origin.
+        pub const angle_slack: T = if (T == f32) 1e-3 else 1e-6;
+        pub const cos_slack: T = if (T == f32) 1e-3 else 1e-6;
+
+        /// Masks as [dir][bin][inner words, outer words].
+        masks: []u64,
+        points: []Vec,
+        words: usize,
+        n_points: u32,
+        last_word_mask: u64,
+        dir_resolution: u32,
+        angle_bins: u32,
+        allocator: Allocator,
+
+        pub fn init(allocator: Allocator, n_points: u32, options: Options) !Self {
+            if (!bitmask_lut.isSupportedNPoints(n_points)) return error.UnsupportedNPoints;
+            const res = options.dir_resolution;
+            const bins = options.angle_bins;
+            if (res < 2 or res % 2 != 0 or bins < 2) return error.InvalidInput;
+
+            const words: usize = (n_points + 63) / 64;
+            const last_bits = n_points % 64;
+            const last_word_mask: u64 = if (last_bits == 0)
+                std.math.maxInt(u64)
+            else
+                (@as(u64, 1) << @intCast(last_bits)) - 1;
+
+            const points = try test_points.generateTestPointsGen(T).generate(allocator, n_points);
+            errdefer allocator.free(points);
+
+            const n_dirs: usize = @as(usize, res) * res;
+            const masks = try allocator.alloc(u64, n_dirs * bins * 2 * words);
+            errdefer allocator.free(masks);
+            @memset(masks, 0);
+
+            // Per test point: cosine of the smallest and of the largest angle
+            // to any direction in the cell.
+            const cos_near = try allocator.alloc(f64, n_points);
+            defer allocator.free(cos_near);
+            const cos_far = try allocator.alloc(f64, n_points);
+            defer allocator.free(cos_far);
+
+            for (0..res) |iy| {
+                for (0..res) |ix| {
+                    const center = decode(res, @as(f64, @floatFromInt(ix)) + 0.5, @as(f64, @floatFromInt(iy)) + 0.5);
+                    var rho: f64 = 0.0;
+                    inline for (.{ 0.0, 1.0 }) |oy| {
+                        inline for (.{ 0.0, 1.0 }) |ox| {
+                            const corner = decode(res, @as(f64, @floatFromInt(ix)) + ox, @as(f64, @floatFromInt(iy)) + oy);
+                            rho = @max(rho, angleBetween(center, corner));
+                        }
+                    }
+                    rho += angle_slack;
+
+                    for (points, 0..) |p, k| {
+                        const theta = angleBetween(center, .{ p.x, p.y, p.z });
+                        cos_near[k] = @cos(@max(theta - rho, 0.0));
+                        // No direction-independent guarantee once the far side wraps past the pole.
+                        cos_far[k] = if (theta + rho >= std.math.pi) -std.math.inf(f64) else @cos(theta + rho);
+                    }
+
+                    // Both bounds grow with the bin index, so a point belongs to the
+                    // masks of every bin up to a last one. Set its bit there, then
+                    // carry the bits down to the lower bins.
+                    const cell = masks[(iy * res + ix) * bins * 2 * words ..][0 .. bins * 2 * words];
+                    for (0..n_points) |k| {
+                        const bit = @as(u64, 1) << @intCast(k % 64);
+                        if (lastBin(bins, cos_far[k], .inner)) |b| cell[b * 2 * words + k / 64] |= bit;
+                        if (lastBin(bins, cos_near[k], .outer)) |b| cell[(b * 2 + 1) * words + k / 64] |= bit;
+                    }
+                    var b = bins - 1;
+                    while (b > 0) : (b -= 1) {
+                        for (0..2 * words) |w| cell[(b - 1) * 2 * words + w] |= cell[b * 2 * words + w];
+                    }
+                }
+            }
+
+            return .{
+                .masks = masks,
+                .points = points,
+                .words = words,
+                .n_points = n_points,
+                .last_word_mask = last_word_mask,
+                .dir_resolution = res,
+                .angle_bins = bins,
+                .allocator = allocator,
+            };
+        }
+
+        pub fn deinit(self: *Self) void {
+            self.allocator.free(self.masks);
+            self.allocator.free(self.points);
+        }
+
+        const MaskKind = enum { inner, outer };
+
+        /// Whether a test point with the given bound belongs to the mask of bin `b`.
+        /// Bin b holds thresholds in [lo, hi); the end bins also take clamped values.
+        fn inMask(bins: u32, b: u32, cos_bound: f64, kind: MaskKind) bool {
+            const bins_f: f64 = @floatFromInt(bins);
+            switch (kind) {
+                .inner => {
+                    const hi: f64 = if (b == bins - 1) std.math.inf(f64) else @as(f64, @floatFromInt(b + 1)) / bins_f * 2.0 - 1.0 + cos_slack;
+                    return cos_bound >= hi;
+                },
+                .outer => {
+                    const lo: f64 = if (b == 0) -std.math.inf(f64) else @as(f64, @floatFromInt(b)) / bins_f * 2.0 - 1.0 - cos_slack;
+                    return cos_bound >= lo;
+                },
+            }
+        }
+
+        /// Largest bin whose mask holds the point, or null when none does.
+        fn lastBin(bins: u32, cos_bound: f64, kind: MaskKind) ?u32 {
+            if (!inMask(bins, 0, cos_bound, kind)) return null;
+            const guess = (std.math.clamp(cos_bound, -1.0, 1.0) + 1.0) * 0.5 * @as(f64, @floatFromInt(bins));
+            var b: u32 = @intFromFloat(@min(guess, @as(f64, @floatFromInt(bins - 1))));
+            while (!inMask(bins, b, cos_bound, kind)) b -= 1;
+            while (b + 1 < bins and inMask(bins, b + 1, cos_bound, kind)) b += 1;
+            return b;
+        }
+
+        /// Unit vector at grid coordinates (gx, gy) in [0, res]².
+        fn decode(res: u32, gx: f64, gy: f64) [3]f64 {
+            const res_f: f64 = @floatFromInt(res);
+            var u = gx / res_f * 2.0 - 1.0;
+            var v = gy / res_f * 2.0 - 1.0;
+            const zz = 1.0 - @abs(u) - @abs(v);
+            if (zz < 0.0) {
+                const u_sign: f64 = if (u >= 0.0) 1.0 else -1.0;
+                const v_sign: f64 = if (v >= 0.0) 1.0 else -1.0;
+                const u_abs = @abs(u);
+                const v_abs = @abs(v);
+                u = (1.0 - v_abs) * u_sign;
+                v = (1.0 - u_abs) * v_sign;
+            }
+            const norm = @sqrt(u * u + v * v + zz * zz);
+            return .{ u / norm, v / norm, zz / norm };
+        }
+
+        fn angleBetween(a: [3]f64, b: anytype) f64 {
+            const bx: f64 = b[0];
+            const by: f64 = b[1];
+            const bz: f64 = b[2];
+            const cx = a[1] * bz - a[2] * by;
+            const cy = a[2] * bx - a[0] * bz;
+            const cz = a[0] * by - a[1] * bx;
+            return std.math.atan2(@sqrt(cx * cx + cy * cy + cz * cz), a[0] * bx + a[1] * by + a[2] * bz);
+        }
+
+        /// Direction cell of a (not necessarily unit) vector.
+        pub inline fn dirBin(self: *const Self, x: T, y: T, z: T) usize {
+            const inv_l1 = 1.0 / (@abs(x) + @abs(y) + @abs(z));
+            var px = x * inv_l1;
+            var py = y * inv_l1;
+            if (z < 0.0) {
+                const px_sign: T = if (px >= 0.0) 1.0 else -1.0;
+                const py_sign: T = if (py >= 0.0) 1.0 else -1.0;
+                const px_abs = @abs(px);
+                const py_abs = @abs(py);
+                px = (1.0 - py_abs) * px_sign;
+                py = (1.0 - px_abs) * py_sign;
+            }
+            const res_f: T = @floatFromInt(self.dir_resolution);
+            const fx = (px + 1.0) * 0.5 * res_f;
+            const fy = (py + 1.0) * 0.5 * res_f;
+            const ix: usize = @intFromFloat(@min(@max(fx, 0.0), res_f - 1.0));
+            const iy: usize = @intFromFloat(@min(@max(fy, 0.0), res_f - 1.0));
+            return iy * self.dir_resolution + ix;
+        }
+
+        /// `dirBin` for four vectors.
+        pub inline fn dirBin4(self: *const Self, x: @Vector(4, T), y: @Vector(4, T), z: @Vector(4, T)) [4]usize {
+            const V4 = @Vector(4, T);
+            const ones: V4 = @splat(1.0);
+            const zeros: V4 = @splat(0.0);
+            const neg_ones: V4 = @splat(-1.0);
+            const inv_l1 = ones / (@abs(x) + @abs(y) + @abs(z));
+            const px0 = x * inv_l1;
+            const py0 = y * inv_l1;
+            const fold = z < zeros;
+            const px = @select(T, fold, (ones - @abs(py0)) * @select(T, px0 >= zeros, ones, neg_ones), px0);
+            const py = @select(T, fold, (ones - @abs(px0)) * @select(T, py0 >= zeros, ones, neg_ones), py0);
+            const res_f: V4 = @splat(@floatFromInt(self.dir_resolution));
+            const half: V4 = @splat(0.5);
+            const fx = @min(@max((px + ones) * half * res_f, zeros), res_f - ones);
+            const fy = @min(@max((py + ones) * half * res_f, zeros), res_f - ones);
+            var out: [4]usize = undefined;
+            inline for (0..4) |i| {
+                out[i] = @as(usize, @intFromFloat(fy[i])) * self.dir_resolution + @as(usize, @intFromFloat(fx[i]));
+            }
+            return out;
+        }
+
+        /// `angleBin` for four thresholds.
+        pub inline fn angleBin4(self: *const Self, cos_values: @Vector(4, T)) [4]usize {
+            const V4 = @Vector(4, T);
+            const bins_f: V4 = @splat(@floatFromInt(self.angle_bins));
+            const f = (cos_values + @as(V4, @splat(1.0))) * @as(V4, @splat(0.5)) * bins_f;
+            const clamped = @min(@max(f, @as(V4, @splat(0.0))), bins_f - @as(V4, @splat(1.0)));
+            var out: [4]usize = undefined;
+            inline for (0..4) |i| out[i] = @intFromFloat(clamped[i]);
+            return out;
+        }
+
+        pub inline fn angleBin(self: *const Self, cos_value: T) usize {
+            const bins_f: T = @floatFromInt(self.angle_bins);
+            const f = (cos_value + 1.0) * 0.5 * bins_f;
+            return @intFromFloat(@min(@max(f, 0.0), bins_f - 1.0));
+        }
+    };
+}
+
+pub fn ShrakeRupleySandwichGen(comptime T: type) type {
+    const Vec = types.Vec3Gen(T);
+    const Result = types.SasaResultGen(T);
+    const Cfg = types.ConfigGen(T);
+    const NList = neighbor_list.NeighborListGen(T);
+    const Lut = SandwichLutGen(T);
+    const Atoms = types.AtomsGen(T);
+    const AtomsBuffer = types.AtomsBufferGen(T);
+
+    return struct {
+        const Self = @This();
+
+        /// Work counters for one or more atoms (used by the tests and the benchmark).
+        pub const Stats = struct {
+            lookups: u64 = 0,
+            exact_tests: u64 = 0,
+        };
+
+        pub fn atomSasa(
+            atom_idx: usize,
+            positions: []const Vec,
+            radii_with_probe_sq: []const T,
+            atom_radius_probe: T,
+            neighbors: []const u32,
+            lut: *const Lut,
+            stats: ?*Stats,
+        ) T {
+            const surface_area = 4.0 * std.math.pi * atom_radius_probe * atom_radius_probe;
+            if (neighbors.len == 0) return surface_area;
+
+            const words = lut.words;
+            const r_i = atom_radius_probe;
+            const r_i_sq = r_i * r_i;
+            const inv_two_r = 1.0 / (2.0 * r_i);
+            const atom_pos = positions[atom_idx];
+            const bins = lut.angle_bins;
+
+            var visibility: [max_words]u64 = @splat(std.math.maxInt(u64));
+            visibility[words - 1] &= lut.last_word_mask;
+
+            // Neighbors are handled in chunks, each in two passes. The first pass
+            // clears the surely occluded points of every neighbor with bitwise
+            // operations only; the second decides the uncertain points that are
+            // still visible. Doing all the cheap clearing first keeps the number
+            // of distance tests independent of the neighbor order.
+            const chunk_cap = 128;
+            const skip: u32 = std.math.maxInt(u32);
+            const test_all: u32 = skip - 1;
+            const V4 = @Vector(4, T);
+
+            var start: usize = 0;
+            while (start < neighbors.len) : (start += chunk_cap) {
+                const chunk = neighbors[start..@min(start + chunk_cap, neighbors.len)];
+                var offsets: [chunk_cap]u32 = undefined;
+
+                var idx: usize = 0;
+                while (idx + 4 <= chunk.len) : (idx += 4) {
+                    var nx: [4]T = undefined;
+                    var ny: [4]T = undefined;
+                    var nz: [4]T = undefined;
+                    var nr: [4]T = undefined;
+                    inline for (0..4) |b| {
+                        const j = chunk[idx + b];
+                        nx[b] = positions[j].x;
+                        ny[b] = positions[j].y;
+                        nz[b] = positions[j].z;
+                        nr[b] = radii_with_probe_sq[j];
+                    }
+                    const vx = @as(V4, nx) - @as(V4, @splat(atom_pos.x));
+                    const vy = @as(V4, ny) - @as(V4, @splat(atom_pos.y));
+                    const vz = @as(V4, nz) - @as(V4, @splat(atom_pos.z));
+                    const dist_sq = vx * vx + vy * vy + vz * vz;
+                    const safe_dist_sq = @max(dist_sq, @as(V4, @splat(1e-20)));
+                    const cos_threshold = (@as(V4, @splat(r_i_sq)) + dist_sq - @as(V4, nr)) * @as(V4, @splat(inv_two_r)) / @sqrt(safe_dist_sq);
+                    const dir_bins = lut.dirBin4(vx, vy, vz);
+                    const angle_bins = lut.angleBin4(cos_threshold);
+
+                    var combined: [max_words]u64 = @splat(0);
+                    inline for (0..4) |b| {
+                        if (!(dist_sq[b] > 1e-20)) {
+                            offsets[idx + b] = test_all;
+                        } else if (cos_threshold[b] >= 1.0 + Lut.cos_slack) {
+                            offsets[idx + b] = skip;
+                        } else {
+                            const offset = (dir_bins[b] * bins + angle_bins[b]) * 2 * words;
+                            offsets[idx + b] = @intCast(offset);
+                            for (0..words) |w| combined[w] |= lut.masks[offset + w];
+                        }
+                    }
+                    for (0..words) |w| visibility[w] &= ~combined[w];
+                }
+                while (idx < chunk.len) : (idx += 1) {
+                    const other = positions[chunk[idx]];
+                    const dx = other.x - atom_pos.x;
+                    const dy = other.y - atom_pos.y;
+                    const dz = other.z - atom_pos.z;
+                    const dist_sq = dx * dx + dy * dy + dz * dz;
+                    if (!(dist_sq > 1e-20)) {
+                        offsets[idx] = test_all;
+                        continue;
+                    }
+                    const cos_threshold = (r_i_sq + dist_sq - radii_with_probe_sq[chunk[idx]]) * inv_two_r / @sqrt(dist_sq);
+                    if (cos_threshold >= 1.0 + Lut.cos_slack) {
+                        offsets[idx] = skip;
+                        continue;
+                    }
+                    const offset = (lut.dirBin(dx, dy, dz) * bins + lut.angleBin(cos_threshold)) * 2 * words;
+                    offsets[idx] = @intCast(offset);
+                    for (0..words) |w| visibility[w] &= ~lut.masks[offset + w];
+                }
+
+                var any: u64 = 0;
+                for (0..words) |w| any |= visibility[w];
+                if (any == 0) return 0.0;
+
+                for (chunk, offsets[0..chunk.len]) |j, offset| {
+                    if (offset == skip) continue;
+                    if (stats) |s| s.lookups += 1;
+                    var changed = false;
+                    for (0..words) |w| {
+                        const candidates = if (offset == test_all) visibility[w] else visibility[w] & lut.masks[offset + words + w];
+                        if (candidates != 0) {
+                            visibility[w] = exactFilter(visibility[w], w, candidates, atom_pos, r_i, positions[j], radii_with_probe_sq[j], lut.points, stats);
+                            changed = true;
+                        }
+                    }
+                    if (changed) {
+                        any = 0;
+                        for (0..words) |w| any |= visibility[w];
+                        if (any == 0) return 0.0;
+                    }
+                }
+            }
+
+            var exposed: u32 = 0;
+            for (0..words) |w| exposed += @popCount(visibility[w]);
+            return surface_area * (@as(T, @floatFromInt(exposed)) / @as(T, @floatFromInt(lut.n_points)));
+        }
+
+        /// Clear from `vis` the points of `candidates` that lie inside the neighbor
+        /// sphere, with the arithmetic of the exact kernel.
+        inline fn exactFilter(
+            vis_in: u64,
+            word: usize,
+            candidates: u64,
+            atom_pos: Vec,
+            r_i: T,
+            other: Vec,
+            r_j_sq: T,
+            points: []const Vec,
+            stats: ?*Stats,
+        ) u64 {
+            var vis = vis_in;
+            var rest = candidates;
+            if (stats) |s| s.exact_tests += @popCount(rest);
+            while (rest != 0) {
+                const bit: u6 = @intCast(@ctz(rest));
+                rest &= rest - 1;
+                const point = atom_pos.add(points[word * 64 + bit].scale(r_i));
+                const ex = point.x - other.x;
+                const ey = point.y - other.y;
+                const ez = point.z - other.z;
+                if (ex * ex + ey * ey + ez * ez < r_j_sq) {
+                    vis &= ~(@as(u64, 1) << bit);
+                }
+            }
+            return vis;
+        }
+
+        const ParallelContext = struct {
+            positions: []const Vec,
+            radii: []const T,
+            radii_with_probe_sq: []const T,
+            neighbor_list_data: *const NList,
+            probe_radius: T,
+            atom_areas: []T,
+            lut: *const Lut,
+        };
+
+        fn parallelWorker(ctx: ParallelContext, chunk_start: usize, chunk_end: usize) f64 {
+            var chunk_total: f64 = 0.0;
+            for (chunk_start..chunk_end) |i| {
+                const area = atomSasa(
+                    i,
+                    ctx.positions,
+                    ctx.radii_with_probe_sq,
+                    ctx.radii[i] + ctx.probe_radius,
+                    ctx.neighbor_list_data.getNeighbors(i),
+                    ctx.lut,
+                    null,
+                );
+                ctx.atom_areas[i] = area;
+                chunk_total += area;
+            }
+            return chunk_total;
+        }
+
+        fn sumReducer(results: []const f64) f64 {
+            var total: f64 = 0.0;
+            for (results) |r| total += r;
+            return total;
+        }
+
+        /// Calculate SASA. `n_threads` 1 runs on the calling thread, 0 uses every core.
+        pub fn calculateSasa(
+            allocator: Allocator,
+            input: AtomInput,
+            config: Cfg,
+            n_threads: usize,
+            options: Options,
+            stats: ?*Stats,
+        ) !Result {
+            if (input.atomCount() == 0) return error.NoAtoms;
+            try types.validateProbeRadius(T, config.probe_radius);
+            try input.validateFiniteAndRange();
+
+            var lut = try Lut.init(allocator, config.n_points, options);
+            defer lut.deinit();
+            var buffer = try AtomsBuffer.fromInput(allocator, input);
+            defer buffer.deinit();
+            return calculateSasaAtomsWithLut(allocator, buffer.atoms(), config, n_threads, &lut, stats);
+        }
+
+        pub fn calculateSasaAtomsWithLut(
+            allocator: Allocator,
+            atoms: Atoms,
+            config: Cfg,
+            n_threads: usize,
+            lut: *const Lut,
+            stats: ?*Stats,
+        ) !Result {
+            const n_atoms = atoms.atomCount();
+            std.debug.assert(config.n_points == lut.n_points);
+            const positions = atoms.positions;
+            const radii = atoms.radii;
+
+            var neighbor_list_data = try NList.init(allocator, positions, radii, config.probe_radius);
+            defer neighbor_list_data.deinit();
+
+            const radii_with_probe_sq = try allocator.alloc(T, n_atoms);
+            defer allocator.free(radii_with_probe_sq);
+            for (0..n_atoms) |i| {
+                const r_probe = radii[i] + config.probe_radius;
+                radii_with_probe_sq[i] = r_probe * r_probe;
+            }
+
+            const atom_areas = try allocator.alloc(T, n_atoms);
+            errdefer allocator.free(atom_areas);
+
+            if (n_threads == 1 or stats != null) {
+                var total_area: f64 = 0.0;
+                for (0..n_atoms) |i| {
+                    const area = atomSasa(
+                        i,
+                        positions,
+                        radii_with_probe_sq,
+                        radii[i] + config.probe_radius,
+                        neighbor_list_data.getNeighbors(i),
+                        lut,
+                        stats,
+                    );
+                    atom_areas[i] = area;
+                    total_area += area;
+                }
+                return .{ .total_area = total_area, .atom_areas = atom_areas, .allocator = allocator };
+            }
+
+            const actual_threads = if (n_threads == 0) try std.Thread.getCpuCount() else n_threads;
+            const total_area = try thread_pool.parallelFor(
+                ParallelContext,
+                f64,
+                allocator,
+                actual_threads,
+                parallelWorker,
+                .{
+                    .positions = positions,
+                    .radii = radii,
+                    .radii_with_probe_sq = radii_with_probe_sq,
+                    .neighbor_list_data = &neighbor_list_data,
+                    .probe_radius = config.probe_radius,
+                    .atom_areas = atom_areas,
+                    .lut = lut,
+                },
+                n_atoms,
+                @max(64, n_atoms / (actual_threads * 4)),
+                sumReducer,
+            );
+            return .{ .total_area = total_area, .atom_areas = atom_areas, .allocator = allocator };
+        }
+    };
+}
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+const TestCloud = struct {
+    x: []f64,
+    y: []f64,
+    z: []f64,
+    r: []f64,
+
+    /// Random atoms at protein-like density, with heavy-atom and hydrogen radii.
+    fn init(allocator: Allocator, n: usize, seed: u64, offset: f64) !TestCloud {
+        var prng = std.Random.DefaultPrng.init(seed);
+        const random = prng.random();
+        const side = std.math.cbrt(@as(f64, @floatFromInt(n)) / 0.08);
+        const cloud = TestCloud{
+            .x = try allocator.alloc(f64, n),
+            .y = try allocator.alloc(f64, n),
+            .z = try allocator.alloc(f64, n),
+            .r = try allocator.alloc(f64, n),
+        };
+        const radii = [_]f64{ 1.1, 1.52, 1.55, 1.7, 1.8, 2.0 };
+        for (0..n) |i| {
+            cloud.x[i] = offset + random.float(f64) * side;
+            cloud.y[i] = offset + random.float(f64) * side;
+            cloud.z[i] = offset + random.float(f64) * side;
+            cloud.r[i] = radii[random.uintLessThan(usize, radii.len)];
+        }
+        return cloud;
+    }
+
+    fn deinit(self: TestCloud, allocator: Allocator) void {
+        allocator.free(self.x);
+        allocator.free(self.y);
+        allocator.free(self.z);
+        allocator.free(self.r);
+    }
+
+    fn input(self: TestCloud) AtomInput {
+        return .{ .x = self.x, .y = self.y, .z = self.z, .r = self.r, .allocator = std.testing.allocator };
+    }
+};
+
+fn expectSameAsExact(comptime T: type, n_atoms: usize, n_points: u32, seed: u64, offset: f64, options: Options) !void {
+    const allocator = std.testing.allocator;
+    const cloud = try TestCloud.init(allocator, n_atoms, seed, offset);
+    defer cloud.deinit(allocator);
+
+    const config = types.ConfigGen(T){ .n_points = n_points, .probe_radius = 1.4 };
+    var exact = try shrake_rupley.ShrakeRupleyGen(T).calculateSasa(allocator, cloud.input(), config);
+    defer exact.deinit();
+
+    const Sandwich = ShrakeRupleySandwichGen(T);
+    var stats = Sandwich.Stats{};
+    var seq = try Sandwich.calculateSasa(allocator, cloud.input(), config, 1, options, &stats);
+    defer seq.deinit();
+    var par = try Sandwich.calculateSasa(allocator, cloud.input(), config, 4, options, null);
+    defer par.deinit();
+
+    try std.testing.expect(stats.lookups > 0);
+    try std.testing.expect(exact.total_area > 0.0);
+    for (exact.atom_areas, seq.atom_areas, par.atom_areas) |e, s, p| {
+        try std.testing.expectEqual(e, s);
+        try std.testing.expectEqual(e, p);
+    }
+}
+
+test "sandwich bitmask gives the areas of the exact kernel" {
+    for ([_]u32{ 1, 20, 64, 100, 128, 500, 1024 }, 0..) |n_points, seed| {
+        try expectSameAsExact(f64, 400, n_points, seed, 0.0, .{});
+        try expectSameAsExact(f32, 400, n_points, seed, 0.0, .{});
+    }
+}
+
+test "sandwich bitmask result does not depend on the table resolution" {
+    const resolutions = [_]Options{
+        .{ .dir_resolution = 2, .angle_bins = 2 },
+        .{ .dir_resolution = 8, .angle_bins = 16 },
+        .{ .dir_resolution = 48, .angle_bins = 256 },
+    };
+    for (resolutions) |options| {
+        try expectSameAsExact(f64, 300, 128, 7, 0.0, options);
+        try expectSameAsExact(f32, 300, 128, 7, 0.0, options);
+    }
+}
+
+test "sandwich bitmask matches the exact kernel far from the origin" {
+    try expectSameAsExact(f64, 300, 128, 11, 5000.0, .{});
+    try expectSameAsExact(f32, 300, 128, 11, 5000.0, .{});
+}
+
+test "sandwich table: cell radius bounds every direction of the cell" {
+    const allocator = std.testing.allocator;
+    const Lut = SandwichLutGen(f64);
+    var lut = try Lut.init(allocator, 64, .{});
+    defer lut.deinit();
+
+    var prng = std.Random.DefaultPrng.init(3);
+    const random = prng.random();
+    const res = lut.dir_resolution;
+    for (0..200_000) |_| {
+        const x = random.floatNorm(f64);
+        const y = random.floatNorm(f64);
+        const z = random.floatNorm(f64);
+        const bin = lut.dirBin(x, y, z);
+        const ix = bin % res;
+        const iy = bin / res;
+        const center = Lut.decode(res, @as(f64, @floatFromInt(ix)) + 0.5, @as(f64, @floatFromInt(iy)) + 0.5);
+        var rho: f64 = 0.0;
+        for ([_]f64{ 0.0, 1.0 }) |oy| {
+            for ([_]f64{ 0.0, 1.0 }) |ox| {
+                const corner = Lut.decode(res, @as(f64, @floatFromInt(ix)) + ox, @as(f64, @floatFromInt(iy)) + oy);
+                rho = @max(rho, Lut.angleBetween(center, corner));
+            }
+        }
+        try std.testing.expect(Lut.angleBetween(center, .{ x, y, z }) <= rho + 1e-12);
+    }
+}
+
+test "sandwich table: lastBin agrees with the mask condition of every bin" {
+    const Lut = SandwichLutGen(f32);
+    var prng = std.Random.DefaultPrng.init(5);
+    const random = prng.random();
+    for ([_]u32{ 2, 3, 64, 128, 255 }) |bins| {
+        for (0..2000) |i| {
+            const bound: f64 = switch (i) {
+                0 => -std.math.inf(f64),
+                1 => -1.0,
+                2 => 1.0,
+                else => random.float(f64) * 2.2 - 1.1,
+            };
+            for ([_]Lut.MaskKind{ .inner, .outer }) |kind| {
+                const last = Lut.lastBin(bins, bound, kind);
+                for (0..bins) |b| {
+                    const expected = if (last) |l| b <= l else false;
+                    try std.testing.expectEqual(expected, Lut.inMask(bins, @intCast(b), bound, kind));
+                }
+            }
+        }
+    }
+}
+
+test "sandwich table rejects unsupported parameters" {
+    const allocator = std.testing.allocator;
+    const Lut = SandwichLutGen(f64);
+    try std.testing.expectError(error.UnsupportedNPoints, Lut.init(allocator, 0, .{}));
+    try std.testing.expectError(error.InvalidInput, Lut.init(allocator, 64, .{ .dir_resolution = 23 }));
+    try std.testing.expectError(error.InvalidInput, Lut.init(allocator, 64, .{ .angle_bins = 1 }));
+}

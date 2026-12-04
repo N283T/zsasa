@@ -1,6 +1,7 @@
 const std = @import("std");
 const types = @import("types.zig");
 const test_points = @import("test_points.zig");
+const shrake_rupley_sandwich = @import("shrake_rupley_sandwich.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -45,12 +46,30 @@ pub fn BitmaskLutGen(comptime T: type) type {
         n_points: u32,
         /// Bitmask for valid bits in the last word (handles n_points not multiple of 64).
         last_word_mask: u64,
+        /// When set, the kernels use this table as a filter and return the
+        /// areas of the exact kernel; `masks` and `dir_vectors` are then empty.
+        sandwich: ?shrake_rupley_sandwich.SandwichLutGen(T) = null,
         allocator: Allocator,
 
         /// Build the lookup table for the given n_points.
         /// Returns error.UnsupportedNPoints if n_points is not in 1..1024.
         pub fn init(allocator: Allocator, n_points_val: u32) !Self {
             return initVariant(allocator, n_points_val, 0);
+        }
+
+        /// Build the table of the exact (sandwich) bitmask mode.
+        pub fn initExact(allocator: Allocator, n_points_val: u32, options: shrake_rupley_sandwich.Options) !Self {
+            var sandwich = try shrake_rupley_sandwich.SandwichLutGen(T).init(allocator, n_points_val, options);
+            errdefer sandwich.deinit();
+            return Self{
+                .masks = &.{},
+                .dir_vectors = &.{},
+                .words = sandwich.words,
+                .n_points = n_points_val,
+                .last_word_mask = sandwich.last_word_mask,
+                .sandwich = sandwich,
+                .allocator = allocator,
+            };
         }
 
         /// Build a deterministic rotated test-point variant of the lookup table.
@@ -137,6 +156,7 @@ pub fn BitmaskLutGen(comptime T: type) type {
         }
 
         pub fn deinit(self: *Self) void {
+            if (self.sandwich) |*sandwich| sandwich.deinit();
             self.allocator.free(self.masks);
             self.allocator.free(self.dir_vectors);
         }

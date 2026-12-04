@@ -91,6 +91,7 @@ pub const BatchConfig = struct {
     residue_exclusion: types.ResidueExclusion = .{},
     use_bitmask: bool = false, // Use bitmask LUT optimization for SR (n_points must be 1..1024)
     bitmask_correction: bool = false, // Experimental exposed-fraction correction for bitmask SR
+    bitmask_exact: bool = false, // Experimental: lookup table as a filter, exact SR result
     bitmask_correction_coeff: f64 = shrake_rupley_bitmask.default_bitmask_correction_coeff,
     adaptive_sr: bool = false, // Experimental two-stage bitmask SR for batch mode
     coarse_points: u32 = 64,
@@ -151,8 +152,14 @@ const BatchLuts = struct {
         }
 
         switch (config.precision) {
-            .f64 => luts.lut_f64 = try bitmask_lut.BitmaskLut.init(allocator, config.n_points),
-            .f32 => luts.lut_f32 = try bitmask_lut.BitmaskLutGen(f32).init(allocator, config.n_points),
+            .f64 => luts.lut_f64 = if (config.bitmask_exact)
+                try bitmask_lut.BitmaskLut.initExact(allocator, config.n_points, .{})
+            else
+                try bitmask_lut.BitmaskLut.init(allocator, config.n_points),
+            .f32 => luts.lut_f32 = if (config.bitmask_exact)
+                try bitmask_lut.BitmaskLutGen(f32).initExact(allocator, config.n_points, .{})
+            else
+                try bitmask_lut.BitmaskLutGen(f32).init(allocator, config.n_points),
         }
         return luts;
     }
@@ -2953,6 +2960,7 @@ pub const BatchArgs = struct {
     include_water: bool = false,
     exclude_residues: []const u8 = "",
     use_bitmask: bool = false,
+    bitmask_exact: bool = false,
     bitmask_correction: bool = false,
     bitmask_correction_coeff: f64 = shrake_rupley_bitmask.default_bitmask_correction_coeff,
     adaptive_sr: bool = false,
@@ -3671,6 +3679,12 @@ pub fn parseArgs(args: []const []const u8, start_idx: usize) BatchArgs {
             result.exclude_residues = args[i];
             result.exclude_residues_explicit = true;
         }
+        // --bitmask-exact (experimental)
+        else if (std.mem.eql(u8, arg, "--bitmask-exact")) {
+            result.bitmask_exact = true;
+            result.use_bitmask = true;
+            result.use_bitmask_explicit = true;
+        }
         // --use-bitmask
         else if (std.mem.eql(u8, arg, "--use-bitmask")) {
             result.use_bitmask = true;
@@ -4087,6 +4101,7 @@ fn applyCliOverrides(config: *BatchConfig, args: BatchArgs) void {
     if (args.include_water_explicit) config.residue_exclusion.water = !args.include_water;
     if (args.exclude_residues_explicit) config.residue_exclusion.names_csv = args.exclude_residues;
     if (args.use_bitmask_explicit) config.use_bitmask = args.use_bitmask;
+    if (args.bitmask_exact) config.bitmask_exact = true;
     if (args.bitmask_correction_explicit) config.bitmask_correction = args.bitmask_correction;
     if (args.bitmask_correction_coeff_explicit) config.bitmask_correction_coeff = args.bitmask_correction_coeff;
     if (args.use_auth_chain) config.use_auth_chain = true;
@@ -6512,6 +6527,7 @@ fn configFromArgs(args: BatchArgs) BatchConfig {
         .include_hetatm = args.include_hetatm,
         .residue_exclusion = .{ .water = !args.include_water, .names_csv = args.exclude_residues },
         .use_bitmask = args.use_bitmask,
+        .bitmask_exact = args.bitmask_exact,
         .bitmask_correction = args.bitmask_correction,
         .bitmask_correction_coeff = args.bitmask_correction_coeff,
         .adaptive_sr = args.adaptive_sr,
