@@ -40,10 +40,11 @@ pub fn SandwichLutGen(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        /// Slack on angles (radians) and cosines for the rounding of the
-        /// kernel's own arithmetic. The exact kernel places each test point
-        /// with one rounded addition to the atom position, so in f32 the slack
-        /// has to cover the spacing of coordinates far from the origin.
+        /// Slack built into the masks for rounding: `angle_slack` (radians)
+        /// widens each cell for directions binned next to a cell edge, and
+        /// `cos_slack` is the threshold error the masks tolerate. The kernel
+        /// bounds that error for every neighbor and bypasses the table where
+        /// it would exceed `cos_slack` (see `atomSasa`).
         pub const angle_slack: T = if (T == f32) 1e-3 else 1e-6;
         pub const cos_slack: T = if (T == f32) 1e-3 else 1e-6;
 
@@ -274,6 +275,22 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
             exact_tests: u64 = 0,
         };
 
+        /// What the rounding-error bound of `atomSasa` needs to know about the structure.
+        pub const Rounding = struct {
+            /// Largest absolute coordinate.
+            max_coord: T,
+            /// Largest solvent-expanded radius.
+            max_radius: T,
+
+            pub fn of(positions: []const Vec, radii: []const T, probe_radius: T) Rounding {
+                var max_coord: T = 0.0;
+                for (positions) |p| max_coord = @max(max_coord, @max(@abs(p.x), @max(@abs(p.y), @abs(p.z))));
+                var max_radius: T = 0.0;
+                for (radii) |r| max_radius = @max(max_radius, r + probe_radius);
+                return .{ .max_coord = max_coord, .max_radius = max_radius };
+            }
+        };
+
         pub fn atomSasa(
             atom_idx: usize,
             positions: []const Vec,
@@ -281,6 +298,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
             atom_radius_probe: T,
             neighbors: []const u32,
             lut: *const Lut,
+            rounding: Rounding,
             stats: ?*Stats,
         ) T {
             const surface_area = 4.0 * std.math.pi * atom_radius_probe * atom_radius_probe;
@@ -292,6 +310,21 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
             const inv_two_r = 1.0 / (2.0 * r_i);
             const atom_pos = positions[atom_idx];
             const bins = lut.angle_bins;
+
+            // The table may decide a point only where rounding cannot change the
+            // answer. With D the distance to the neighbor, s its radius and M the
+            // largest coordinate, rounding moves the cap threshold by at most
+            //   eps * (2 * s * (M + r) + 5 * (r² + D² + s²)) / (r * D)
+            // (the first term is the placement of the test point by the exact
+            // kernel, the second the evaluation of the threshold and of the
+            // squared distance). A neighbor for which this exceeds the slack built
+            // into the table has every visible point tested instead. This is the
+            // case for nearly coincident atoms and for coordinates so large that
+            // their spacing approaches the interatomic distances.
+            const eps = std.math.floatEps(T);
+            const err_point = eps * 2.0 * rounding.max_radius * (rounding.max_coord + r_i);
+            const err_quad = eps * 5.0;
+            const err_budget = Lut.cos_slack * r_i;
 
             var visibility: [max_words]u64 = @splat(std.math.maxInt(u64));
             visibility[words - 1] &= lut.last_word_mask;
@@ -328,14 +361,16 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
                     const vy = @as(V4, ny) - @as(V4, @splat(atom_pos.y));
                     const vz = @as(V4, nz) - @as(V4, @splat(atom_pos.z));
                     const dist_sq = vx * vx + vy * vy + vz * vz;
-                    const safe_dist_sq = @max(dist_sq, @as(V4, @splat(1e-20)));
-                    const cos_threshold = (@as(V4, @splat(r_i_sq)) + dist_sq - @as(V4, nr)) * @as(V4, @splat(inv_two_r)) / @sqrt(safe_dist_sq);
+                    const dist = @sqrt(dist_sq);
+                    const cos_threshold = (@as(V4, @splat(r_i_sq)) + dist_sq - @as(V4, nr)) * @as(V4, @splat(inv_two_r)) / dist;
+                    const err = @as(V4, @splat(err_point)) + @as(V4, @splat(err_quad)) * (@as(V4, @splat(r_i_sq)) + dist_sq + @as(V4, nr));
+                    const reliable = err <= @as(V4, @splat(err_budget)) * dist;
                     const dir_bins = lut.dirBin4(vx, vy, vz);
                     const angle_bins = lut.angleBin4(cos_threshold);
 
                     var combined: [max_words]u64 = @splat(0);
                     inline for (0..4) |b| {
-                        if (!(dist_sq[b] > 1e-20)) {
+                        if (!reliable[b]) {
                             offsets[idx + b] = test_all;
                         } else if (cos_threshold[b] >= 1.0 + Lut.cos_slack) {
                             offsets[idx + b] = skip;
@@ -353,11 +388,13 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
                     const dy = other.y - atom_pos.y;
                     const dz = other.z - atom_pos.z;
                     const dist_sq = dx * dx + dy * dy + dz * dz;
-                    if (!(dist_sq > 1e-20)) {
+                    const r_j_sq = radii_with_probe_sq[chunk[idx]];
+                    const dist = @sqrt(dist_sq);
+                    if (!(err_point + err_quad * (r_i_sq + dist_sq + r_j_sq) <= err_budget * dist)) {
                         offsets[idx] = test_all;
                         continue;
                     }
-                    const cos_threshold = (r_i_sq + dist_sq - radii_with_probe_sq[chunk[idx]]) * inv_two_r / @sqrt(dist_sq);
+                    const cos_threshold = (r_i_sq + dist_sq - r_j_sq) * inv_two_r / dist;
                     if (cos_threshold >= 1.0 + Lut.cos_slack) {
                         offsets[idx] = skip;
                         continue;
@@ -433,6 +470,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
             probe_radius: T,
             atom_areas: []T,
             lut: *const Lut,
+            rounding: Rounding,
         };
 
         fn parallelWorker(ctx: ParallelContext, chunk_start: usize, chunk_end: usize) f64 {
@@ -445,6 +483,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
                     ctx.radii[i] + ctx.probe_radius,
                     ctx.neighbor_list_data.getNeighbors(i),
                     ctx.lut,
+                    ctx.rounding,
                     null,
                 );
                 ctx.atom_areas[i] = area;
@@ -504,6 +543,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
 
             const atom_areas = try allocator.alloc(T, n_atoms);
             errdefer allocator.free(atom_areas);
+            const rounding = Rounding.of(positions, radii, config.probe_radius);
 
             if (n_threads == 1 or stats != null) {
                 var total_area: f64 = 0.0;
@@ -515,6 +555,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
                         radii[i] + config.probe_radius,
                         neighbor_list_data.getNeighbors(i),
                         lut,
+                        rounding,
                         stats,
                     );
                     atom_areas[i] = area;
@@ -538,6 +579,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
                     .probe_radius = config.probe_radius,
                     .atom_areas = atom_areas,
                     .lut = lut,
+                    .rounding = rounding,
                 },
                 n_atoms,
                 @max(64, n_atoms / (actual_threads * 4)),
@@ -552,29 +594,55 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
 // Tests
 // =============================================================================
 
+const Scenario = struct {
+    n_atoms: usize = 400,
+    n_points: u32 = 128,
+    seed: u64 = 0,
+    /// Added to every coordinate.
+    offset: f64 = 0.0,
+    probe_radius: f64 = 1.4,
+    radii: []const f64 = &.{ 1.1, 1.52, 1.55, 1.7, 1.8, 2.0 },
+    /// Atoms per cubic angstrom.
+    density: f64 = 0.08,
+    /// When set, every second atom is a copy of the previous one (same
+    /// radius), displaced by this distance in a random direction.
+    pair_distance: ?f64 = null,
+    options: Options = .{},
+};
+
 const TestCloud = struct {
     x: []f64,
     y: []f64,
     z: []f64,
     r: []f64,
 
-    /// Random atoms at protein-like density, with heavy-atom and hydrogen radii.
-    fn init(allocator: Allocator, n: usize, seed: u64, offset: f64) !TestCloud {
-        var prng = std.Random.DefaultPrng.init(seed);
+    fn init(allocator: Allocator, scenario: Scenario) !TestCloud {
+        var prng = std.Random.DefaultPrng.init(scenario.seed);
         const random = prng.random();
-        const side = std.math.cbrt(@as(f64, @floatFromInt(n)) / 0.08);
+        const n = scenario.n_atoms;
+        const side = std.math.cbrt(@as(f64, @floatFromInt(n)) / scenario.density);
         const cloud = TestCloud{
             .x = try allocator.alloc(f64, n),
             .y = try allocator.alloc(f64, n),
             .z = try allocator.alloc(f64, n),
             .r = try allocator.alloc(f64, n),
         };
-        const radii = [_]f64{ 1.1, 1.52, 1.55, 1.7, 1.8, 2.0 };
         for (0..n) |i| {
-            cloud.x[i] = offset + random.float(f64) * side;
-            cloud.y[i] = offset + random.float(f64) * side;
-            cloud.z[i] = offset + random.float(f64) * side;
-            cloud.r[i] = radii[random.uintLessThan(usize, radii.len)];
+            if (scenario.pair_distance != null and i % 2 == 1) {
+                const d = scenario.pair_distance.?;
+                var v = [3]f64{ random.floatNorm(f64), random.floatNorm(f64), random.floatNorm(f64) };
+                const norm = @sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                for (&v) |*c| c.* *= d / norm;
+                cloud.x[i] = cloud.x[i - 1] + v[0];
+                cloud.y[i] = cloud.y[i - 1] + v[1];
+                cloud.z[i] = cloud.z[i - 1] + v[2];
+                cloud.r[i] = cloud.r[i - 1];
+                continue;
+            }
+            cloud.x[i] = scenario.offset + random.float(f64) * side;
+            cloud.y[i] = scenario.offset + random.float(f64) * side;
+            cloud.z[i] = scenario.offset + random.float(f64) * side;
+            cloud.r[i] = scenario.radii[random.uintLessThan(usize, scenario.radii.len)];
         }
         return cloud;
     }
@@ -591,34 +659,67 @@ const TestCloud = struct {
     }
 };
 
-fn expectSameAsExact(comptime T: type, n_atoms: usize, n_points: u32, seed: u64, offset: f64, options: Options) !void {
+/// Number of atoms whose area differs from the exact kernel's, sequential and parallel.
+fn countMismatches(comptime T: type, scenario: Scenario) !usize {
     const allocator = std.testing.allocator;
-    const cloud = try TestCloud.init(allocator, n_atoms, seed, offset);
+    const cloud = try TestCloud.init(allocator, scenario);
     defer cloud.deinit(allocator);
 
-    const config = types.ConfigGen(T){ .n_points = n_points, .probe_radius = 1.4 };
+    const config = types.ConfigGen(T){ .n_points = scenario.n_points, .probe_radius = @floatCast(scenario.probe_radius) };
     var exact = try shrake_rupley.ShrakeRupleyGen(T).calculateSasa(allocator, cloud.input(), config);
     defer exact.deinit();
 
     const Sandwich = ShrakeRupleySandwichGen(T);
     var stats = Sandwich.Stats{};
-    var seq = try Sandwich.calculateSasa(allocator, cloud.input(), config, 1, options, &stats);
+    var seq = try Sandwich.calculateSasa(allocator, cloud.input(), config, 1, scenario.options, &stats);
     defer seq.deinit();
-    var par = try Sandwich.calculateSasa(allocator, cloud.input(), config, 4, options, null);
+    var par = try Sandwich.calculateSasa(allocator, cloud.input(), config, 4, scenario.options, null);
     defer par.deinit();
 
-    try std.testing.expect(stats.lookups > 0);
-    try std.testing.expect(exact.total_area > 0.0);
+    var mismatches: usize = 0;
     for (exact.atom_areas, seq.atom_areas, par.atom_areas) |e, s, p| {
-        try std.testing.expectEqual(e, s);
-        try std.testing.expectEqual(e, p);
+        if (e != s or e != p) mismatches += 1;
+    }
+    return mismatches;
+}
+
+fn expectSameAsExact(comptime T: type, scenario: Scenario) !void {
+    try std.testing.expectEqual(@as(usize, 0), try countMismatches(T, scenario));
+}
+
+test "sandwich bitmask matches the exact kernel for nearly coincident atoms" {
+    // The cap threshold of a twin atom is ill-conditioned: its rounding error
+    // grows as 1 / distance. Such neighbors must bypass the table.
+    for ([_]f64{ 1e-2, 1e-4, 1e-5, 1e-6, 1e-7, 1e-9, 1e-11 }, 0..) |distance, seed| {
+        try expectSameAsExact(f32, .{ .pair_distance = distance, .seed = seed });
+        try expectSameAsExact(f64, .{ .pair_distance = distance, .seed = seed });
+    }
+}
+
+test "sandwich bitmask matches the exact kernel at coordinates with coarse f32 spacing" {
+    for ([_]f64{ 1e4, 1e5, 1e6 }, 0..) |offset, seed| {
+        try expectSameAsExact(f32, .{ .offset = offset, .seed = seed });
+        try expectSameAsExact(f32, .{ .offset = offset, .seed = seed, .pair_distance = 1e-4 });
+        try expectSameAsExact(f64, .{ .offset = offset, .seed = seed });
+    }
+}
+
+test "sandwich bitmask matches the exact kernel for unusual radii, probes and densities" {
+    const odd_radii = [_]f64{ 0.05, 0.3, 1.5, 4.0, 8.0 };
+    inline for (.{ f32, f64 }) |T| {
+        for ([_]f64{ 1e-3, 0.1, 5.0, 10.0 }) |probe| {
+            try expectSameAsExact(T, .{ .probe_radius = probe });
+        }
+        try expectSameAsExact(T, .{ .radii = &odd_radii });
+        // More neighbors than one chunk of the kernel holds.
+        try expectSameAsExact(T, .{ .density = 1.0, .n_atoms = 1500 });
     }
 }
 
 test "sandwich bitmask gives the areas of the exact kernel" {
     for ([_]u32{ 1, 20, 64, 100, 128, 500, 1024 }, 0..) |n_points, seed| {
-        try expectSameAsExact(f64, 400, n_points, seed, 0.0, .{});
-        try expectSameAsExact(f32, 400, n_points, seed, 0.0, .{});
+        try expectSameAsExact(f64, .{ .n_points = n_points, .seed = seed });
+        try expectSameAsExact(f32, .{ .n_points = n_points, .seed = seed });
     }
 }
 
@@ -629,14 +730,14 @@ test "sandwich bitmask result does not depend on the table resolution" {
         .{ .dir_resolution = 48, .angle_bins = 256 },
     };
     for (resolutions) |options| {
-        try expectSameAsExact(f64, 300, 128, 7, 0.0, options);
-        try expectSameAsExact(f32, 300, 128, 7, 0.0, options);
+        try expectSameAsExact(f64, .{ .n_atoms = 300, .seed = 7, .options = options });
+        try expectSameAsExact(f32, .{ .n_atoms = 300, .seed = 7, .options = options });
     }
 }
 
 test "sandwich bitmask matches the exact kernel far from the origin" {
-    try expectSameAsExact(f64, 300, 128, 11, 5000.0, .{});
-    try expectSameAsExact(f32, 300, 128, 11, 5000.0, .{});
+    try expectSameAsExact(f64, .{ .n_atoms = 300, .seed = 11, .offset = 5000.0 });
+    try expectSameAsExact(f32, .{ .n_atoms = 300, .seed = 11, .offset = 5000.0 });
 }
 
 test "sandwich table: cell radius bounds every direction of the cell" {

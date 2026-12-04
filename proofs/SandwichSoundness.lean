@@ -58,3 +58,24 @@ theorem outer_sound {m d p : V} (hp : ‖p‖ = 1) (hd : ‖d‖ = 1) {ρ c lo :
     exact max_le (by linarith) (angle_nonneg p d)
   have := Real.cos_le_cos_of_nonneg_of_le_pi (le_max_right _ _) (angle_le_pi p d) htri
   linarith
+
+/-- Cell radius: a direction cell is the central projection of a planar convex
+polygon (one face piece of the octahedral map), so each of its points is a
+convex combination of the corners. If every corner makes an angle of at most
+`ρ ≤ π / 2` with the cell center `m` (stated here as `t * ‖v i‖ ≤ ⟪m, v i⟫`
+with `t = cos ρ ≥ 0` and `‖m‖ = 1`), then so does every point of the cell.
+The table can therefore take `ρ` as the largest corner angle. -/
+theorem cell_radius_sound {ι : Type*} (s : Finset ι) (m : V) (v : ι → V) (w : ι → ℝ)
+    {t : ℝ} (ht : 0 ≤ t) (hw : ∀ i ∈ s, 0 ≤ w i)
+    (hcorner : ∀ i ∈ s, t * ‖v i‖ ≤ inner ℝ m (v i)) :
+    t * ‖∑ i ∈ s, w i • v i‖ ≤ inner ℝ m (∑ i ∈ s, w i • v i) := by
+  have hnorm : ‖∑ i ∈ s, w i • v i‖ ≤ ∑ i ∈ s, w i * ‖v i‖ := by
+    refine (norm_sum_le _ _).trans (Finset.sum_le_sum fun i hi => ?_)
+    rw [norm_smul, Real.norm_of_nonneg (hw i hi)]
+  calc t * ‖∑ i ∈ s, w i • v i‖
+      ≤ t * ∑ i ∈ s, w i * ‖v i‖ := mul_le_mul_of_nonneg_left hnorm ht
+    _ = ∑ i ∈ s, w i * (t * ‖v i‖) := by rw [Finset.mul_sum]; congr 1; ext i; ring
+    _ ≤ ∑ i ∈ s, w i * inner ℝ m (v i) :=
+        Finset.sum_le_sum fun i hi => mul_le_mul_of_nonneg_left (hcorner i hi) (hw i hi)
+    _ = inner ℝ m (∑ i ∈ s, w i • v i) := by
+        rw [inner_sum]; congr 1; ext i; rw [inner_smul_right]
