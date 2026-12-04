@@ -270,12 +270,7 @@ pub const MmcifParser = struct {
             // Before the atom_site items, values only end a loop header, so
             // a run of plain values is skipped as a whole
             if (!in_atom_site_loop) {
-                var skipped: [32][]const u8 = undefined;
-                while (true) {
-                    const n = tokenizer.nextPlainValues(&skipped);
-                    if (n != 0) in_loop_header = false;
-                    if (n < skipped.len) break;
-                }
+                if (tokenizer.skipPlainValues() != 0) in_loop_header = false;
             }
 
             // Save position before reading token
