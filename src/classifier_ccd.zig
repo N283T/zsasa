@@ -787,6 +787,49 @@ fn hardcodedKey(residue: []const u8, atom: []const u8) ?[9]u8 {
     return key;
 }
 
+/// Hash index over `hardcoded_table`. Every key of that table has the same length, and
+/// `StaticStringMap` compares a key with all the keys of its length in turn, which made
+/// this lookup the largest cost of classifying an atom.
+const hardcoded_slots_log2 = 11;
+
+fn hardcodedHash(key: [9]u8) usize {
+    const head: u64 = @bitCast(key[0..8].*);
+    const mixed = (head ^ (@as(u64, key[8]) << 56)) *% 0x9E3779B97F4A7C15;
+    return @intCast(mixed >> (64 - hardcoded_slots_log2));
+}
+
+/// Open addressing with linear probing: index into the table plus one, 0 for an empty slot.
+const hardcoded_slots: [1 << hardcoded_slots_log2]u16 = blk: {
+    @setEvalBranchQuota(200_000);
+    var slots: [1 << hardcoded_slots_log2]u16 = @splat(0);
+    const keys = hardcoded_table.keys();
+    std.debug.assert(keys.len * 2 <= slots.len);
+    for (keys, 0..) |key, i| {
+        var slot = hardcodedHash(key[0..9].*);
+        while (slots[slot] != 0) slot = (slot + 1) & (slots.len - 1);
+        slots[slot] = i + 1;
+    }
+    break :blk slots;
+};
+
+fn hardcodedGet(key: [9]u8) ?AtomProperties {
+    const keys = hardcoded_table.keys();
+    var slot = hardcodedHash(key);
+    while (true) : (slot = (slot + 1) & (hardcoded_slots.len - 1)) {
+        const entry = hardcoded_slots[slot];
+        if (entry == 0) return null;
+        if (std.mem.eql(u8, keys[entry - 1], &key)) return hardcoded_table.values()[entry - 1];
+    }
+}
+
+test "hardcoded hash index agrees with the table" {
+    for (hardcoded_table.keys(), hardcoded_table.values()) |key, value| {
+        try std.testing.expectEqual(@as(?AtomProperties, value), hardcodedGet(key[0..9].*));
+    }
+    try std.testing.expectEqual(@as(?AtomProperties, null), hardcodedGet("XXX :ZZZ ".*));
+    try std.testing.expectEqual(@as(?AtomProperties, null), hardcodedGet("ALA :H   ".*));
+}
+
 // =============================================================================
 // Runtime entry for non-standard residues
 // =============================================================================
@@ -846,7 +889,7 @@ pub const CcdClassifier = struct {
     pub fn getProperties(self: *const CcdClassifier, residue: []const u8, atom: []const u8) ?AtomProperties {
         // 1. Hardcoded lookup
         if (hardcodedKey(residue, atom)) |hkey| {
-            if (hardcoded_table.get(&hkey)) |props| {
+            if (hardcodedGet(hkey)) |props| {
                 return props;
             }
         }
