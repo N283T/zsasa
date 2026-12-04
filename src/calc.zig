@@ -83,8 +83,8 @@ pub const CalcArgs = struct {
     use_bitmask: bool = false, // Use bitmask LUT optimization for SR (n_points must be 1..1024)
     bitmask_correction: bool = false, // Experimental exposed-fraction correction for bitmask SR
     bitmask_exact: bool = false, // Experimental: lookup table as a filter, exact SR result
-    bitmask_exact_res: u32 = 24,
-    bitmask_exact_bins: u32 = 128,
+    bitmask_exact_res: ?u32 = null,
+    bitmask_exact_bins: ?u32 = null,
     bitmask_correction_coeff: f64 = shrake_rupley_bitmask.default_bitmask_correction_coeff,
     ccd_path: ?[]const u8 = null, // External CCD dictionary file (.zsdc or .cif[.gz|.zst])
     sdf_paths: SdfPathList = .{}, // --sdf=PATH (up to 16)

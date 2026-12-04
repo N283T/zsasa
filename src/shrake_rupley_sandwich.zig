@@ -29,9 +29,26 @@ const max_words = bitmask_lut.max_words;
 pub const Options = struct {
     /// Direction cells per axis of the octahedral grid. Must be even, so that
     /// the fold lines of the octahedral map run along cell edges and diagonals.
-    dir_resolution: u32 = 24,
-    /// Number of cosine-threshold bins.
-    angle_bins: u32 = 128,
+    /// Null picks a value for the number of test points (see `Shape.of`).
+    dir_resolution: ?u32 = null,
+    /// Number of cosine-threshold bins. Null picks a value likewise.
+    angle_bins: ?u32 = null,
+};
+
+/// Table shape used when the options leave it open. The shape changes only the
+/// speed: a finer table leaves fewer points for the distance test, but is
+/// larger, and its size also grows with the number of test points. The values
+/// are the fastest ones measured on large structures (f32, one thread).
+pub const Shape = struct {
+    dir_resolution: u32,
+    angle_bins: u32,
+
+    pub fn of(n_points: u32) Shape {
+        return if (n_points <= 256)
+            .{ .dir_resolution = 40, .angle_bins = 64 }
+        else
+            .{ .dir_resolution = 32, .angle_bins = 128 };
+    }
 };
 
 pub fn SandwichLutGen(comptime T: type) type {
@@ -48,8 +65,13 @@ pub fn SandwichLutGen(comptime T: type) type {
         pub const angle_slack: T = if (T == f32) 1e-3 else 1e-6;
         pub const cos_slack: T = if (T == f32) 1e-3 else 1e-6;
 
-        /// Masks as [dir][bin][inner words, outer words].
+        /// Masks as [dir][bin][inner words, outer words], followed by the two
+        /// entries at `skip_offset` and `test_all_offset`.
         masks: []u64,
+        /// Entry of a neighbor that occludes no point.
+        skip_offset: u32,
+        /// Entry of a neighbor the table cannot decide: every point is uncertain.
+        test_all_offset: u32,
         points: []Vec,
         words: usize,
         n_points: u32,
@@ -60,8 +82,9 @@ pub fn SandwichLutGen(comptime T: type) type {
 
         pub fn init(allocator: Allocator, n_points: u32, options: Options) !Self {
             if (!bitmask_lut.isSupportedNPoints(n_points)) return error.UnsupportedNPoints;
-            const res = options.dir_resolution;
-            const bins = options.angle_bins;
+            const shape = Shape.of(n_points);
+            const res = options.dir_resolution orelse shape.dir_resolution;
+            const bins = options.angle_bins orelse shape.angle_bins;
             if (res < 2 or res % 2 != 0 or bins < 2) return error.InvalidInput;
 
             const words: usize = (n_points + 63) / 64;
@@ -75,9 +98,15 @@ pub fn SandwichLutGen(comptime T: type) type {
             errdefer allocator.free(points);
 
             const n_dirs: usize = @as(usize, res) * res;
-            const masks = try allocator.alloc(u64, n_dirs * bins * 2 * words);
+            // Two extra entries let the kernel treat special neighbors without
+            // branching: one that occludes nothing, and one whose points are all
+            // uncertain.
+            const skip_offset = n_dirs * bins * 2 * words;
+            const test_all_offset = skip_offset + 2 * words;
+            const masks = try allocator.alloc(u64, test_all_offset + 2 * words);
             errdefer allocator.free(masks);
             @memset(masks, 0);
+            @memset(masks[test_all_offset + words ..], std.math.maxInt(u64));
 
             // Per test point: cosine of the smallest and of the largest angle
             // to any direction in the cell.
@@ -123,6 +152,8 @@ pub fn SandwichLutGen(comptime T: type) type {
 
             return .{
                 .masks = masks,
+                .skip_offset = @intCast(skip_offset),
+                .test_all_offset = @intCast(test_all_offset),
                 .points = points,
                 .words = words,
                 .n_points = n_points,
@@ -335,9 +366,9 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
             // still visible. Doing all the cheap clearing first keeps the number
             // of distance tests independent of the neighbor order.
             const chunk_cap = 128;
-            const skip: u32 = std.math.maxInt(u32);
-            const test_all: u32 = skip - 1;
             const V4 = @Vector(4, T);
+            const skip = lut.skip_offset;
+            const test_all = lut.test_all_offset;
 
             var start: usize = 0;
             while (start < neighbors.len) : (start += chunk_cap) {
@@ -368,19 +399,16 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
                     const dir_bins = lut.dirBin4(vx, vy, vz);
                     const angle_bins = lut.angleBin4(cos_threshold);
 
-                    var combined: [max_words]u64 = @splat(0);
                     inline for (0..4) |b| {
-                        if (!reliable[b]) {
-                            offsets[idx + b] = test_all;
-                        } else if (cos_threshold[b] >= 1.0 + Lut.cos_slack) {
-                            offsets[idx + b] = skip;
-                        } else {
-                            const offset = (dir_bins[b] * bins + angle_bins[b]) * 2 * words;
-                            offsets[idx + b] = @intCast(offset);
-                            for (0..words) |w| combined[w] |= lut.masks[offset + w];
-                        }
+                        const offset: u32 = if (!reliable[b])
+                            test_all
+                        else if (cos_threshold[b] >= 1.0 + Lut.cos_slack)
+                            skip
+                        else
+                            @intCast((dir_bins[b] * bins + angle_bins[b]) * 2 * words);
+                        offsets[idx + b] = offset;
+                        for (0..words) |w| visibility[w] &= ~lut.masks[offset + w];
                     }
-                    for (0..words) |w| visibility[w] &= ~combined[w];
                 }
                 while (idx < chunk.len) : (idx += 1) {
                     const other = positions[chunk[idx]];
@@ -390,17 +418,14 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
                     const dist_sq = dx * dx + dy * dy + dz * dz;
                     const r_j_sq = radii_with_probe_sq[chunk[idx]];
                     const dist = @sqrt(dist_sq);
-                    if (!(err_point + err_quad * (r_i_sq + dist_sq + r_j_sq) <= err_budget * dist)) {
-                        offsets[idx] = test_all;
-                        continue;
-                    }
                     const cos_threshold = (r_i_sq + dist_sq - r_j_sq) * inv_two_r / dist;
-                    if (cos_threshold >= 1.0 + Lut.cos_slack) {
-                        offsets[idx] = skip;
-                        continue;
-                    }
-                    const offset = (lut.dirBin(dx, dy, dz) * bins + lut.angleBin(cos_threshold)) * 2 * words;
-                    offsets[idx] = @intCast(offset);
+                    const offset: u32 = if (!(err_point + err_quad * (r_i_sq + dist_sq + r_j_sq) <= err_budget * dist))
+                        test_all
+                    else if (cos_threshold >= 1.0 + Lut.cos_slack)
+                        skip
+                    else
+                        @intCast((lut.dirBin(dx, dy, dz) * bins + lut.angleBin(cos_threshold)) * 2 * words);
+                    offsets[idx] = offset;
                     for (0..words) |w| visibility[w] &= ~lut.masks[offset + w];
                 }
 
@@ -408,22 +433,48 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
                 for (0..words) |w| any |= visibility[w];
                 if (any == 0) return 0.0;
 
-                for (chunk, offsets[0..chunk.len]) |j, offset| {
-                    if (offset == skip) continue;
-                    if (stats) |s| s.lookups += 1;
-                    var changed = false;
+                // Few (neighbor, word) pairs have uncertain points left, and which
+                // ones is hard to predict: collect them without branching first.
+                var work: [chunk_cap * max_words]u16 = undefined;
+                var n_work: usize = 0;
+                for (offsets[0..chunk.len], 0..) |offset, k| {
                     for (0..words) |w| {
-                        const candidates = if (offset == test_all) visibility[w] else visibility[w] & lut.masks[offset + words + w];
-                        if (candidates != 0) {
-                            visibility[w] = exactFilter(visibility[w], w, candidates, atom_pos, r_i, positions[j], radii_with_probe_sq[j], lut.points, stats);
-                            changed = true;
-                        }
+                        work[n_work] = @intCast(k * max_words + w);
+                        n_work += @intFromBool(visibility[w] & lut.masks[offset + words + w] != 0);
                     }
-                    if (changed) {
-                        any = 0;
-                        for (0..words) |w| any |= visibility[w];
-                        if (any == 0) return 0.0;
+                }
+                if (stats) |s| s.lookups += chunk.len;
+
+                // Expand them to (neighbor, point) pairs and run the distance
+                // tests four at a time. A pair may name a point that an earlier
+                // test of the same batch has cleared; testing it again is harmless.
+                var pairs: [pair_cap + 4]u32 = undefined;
+                var n_pairs: usize = 0;
+                for (work[0..n_work]) |item| {
+                    const k = item / max_words;
+                    const w = item % max_words;
+                    if (n_pairs + 64 > pair_cap) {
+                        testPairs(pairs[0 .. n_pairs + 3], n_pairs, &visibility, chunk, positions, radii_with_probe_sq, atom_pos, r_i, lut.points);
+                        if (stats) |s| s.exact_tests += n_pairs;
+                        n_pairs = 0;
                     }
+                    var rest = visibility[w] & lut.masks[offsets[k] + words + w];
+                    const base: u32 = @intCast((k << 16) | (w * 64));
+                    // Most words hold one or two candidates: emit those without
+                    // branching on the count.
+                    inline for (0..2) |_| {
+                        pairs[n_pairs] = base | @ctz(rest);
+                        n_pairs += @intFromBool(rest != 0);
+                        rest &= rest -% 1;
+                    }
+                    while (rest != 0) : (rest &= rest - 1) {
+                        pairs[n_pairs] = base | @ctz(rest);
+                        n_pairs += 1;
+                    }
+                }
+                if (n_pairs != 0) {
+                    testPairs(pairs[0 .. n_pairs + 3], n_pairs, &visibility, chunk, positions, radii_with_probe_sq, atom_pos, r_i, lut.points);
+                    if (stats) |s| s.exact_tests += n_pairs;
                 }
             }
 
@@ -432,34 +483,59 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
             return surface_area * (@as(T, @floatFromInt(exposed)) / @as(T, @floatFromInt(lut.n_points)));
         }
 
-        /// Clear from `vis` the points of `candidates` that lie inside the neighbor
-        /// sphere, with the arithmetic of the exact kernel.
-        inline fn exactFilter(
-            vis_in: u64,
-            word: usize,
-            candidates: u64,
+        /// Largest number of pairs collected before they are tested.
+        const pair_cap = 256;
+
+        /// Clear from `visibility` the points that lie inside the neighbor sphere
+        /// they are paired with, with the arithmetic of the exact kernel. A pair is
+        /// (index into `chunk`) << 16 | (test point index). `pairs` extends three
+        /// entries past the `n` valid ones, as room for padding.
+        inline fn testPairs(
+            pairs: []u32,
+            n: usize,
+            visibility: *[max_words]u64,
+            chunk: []const u32,
+            positions: []const Vec,
+            radii_with_probe_sq: []const T,
             atom_pos: Vec,
             r_i: T,
-            other: Vec,
-            r_j_sq: T,
             points: []const Vec,
-            stats: ?*Stats,
-        ) u64 {
-            var vis = vis_in;
-            var rest = candidates;
-            if (stats) |s| s.exact_tests += @popCount(rest);
-            while (rest != 0) {
-                const bit: u6 = @intCast(@ctz(rest));
-                rest &= rest - 1;
-                const point = atom_pos.add(points[word * 64 + bit].scale(r_i));
-                const ex = point.x - other.x;
-                const ey = point.y - other.y;
-                const ez = point.z - other.z;
-                if (ex * ex + ey * ey + ez * ez < r_j_sq) {
-                    vis &= ~(@as(u64, 1) << bit);
+        ) void {
+            const V4 = @Vector(4, T);
+            const padded = (n + 3) & ~@as(usize, 3);
+            for (n..padded) |i| pairs[i] = pairs[n - 1];
+
+            var i: usize = 0;
+            while (i < padded) : (i += 4) {
+                var px: [4]T = undefined;
+                var py: [4]T = undefined;
+                var pz: [4]T = undefined;
+                var ox: [4]T = undefined;
+                var oy: [4]T = undefined;
+                var oz: [4]T = undefined;
+                var rr: [4]T = undefined;
+                inline for (0..4) |b| {
+                    const pair = pairs[i + b];
+                    const j = chunk[pair >> 16];
+                    const p = points[pair & 0xffff];
+                    px[b] = p.x;
+                    py[b] = p.y;
+                    pz[b] = p.z;
+                    ox[b] = positions[j].x;
+                    oy[b] = positions[j].y;
+                    oz[b] = positions[j].z;
+                    rr[b] = radii_with_probe_sq[j];
+                }
+                const ex = (@as(V4, @splat(atom_pos.x)) + @as(V4, px) * @as(V4, @splat(r_i))) - @as(V4, ox);
+                const ey = (@as(V4, @splat(atom_pos.y)) + @as(V4, py) * @as(V4, @splat(r_i))) - @as(V4, oy);
+                const ez = (@as(V4, @splat(atom_pos.z)) + @as(V4, pz) * @as(V4, @splat(r_i))) - @as(V4, oz);
+                const buried = ex * ex + ey * ey + ez * ez < @as(V4, rr);
+                inline for (0..4) |b| {
+                    const point = pairs[i + b] & 0xffff;
+                    const bit: u6 = @intCast(point & 63);
+                    visibility[point >> 6] &= ~(@as(u64, @intFromBool(buried[b])) << bit);
                 }
             }
-            return vis;
         }
 
         const ParallelContext = struct {
