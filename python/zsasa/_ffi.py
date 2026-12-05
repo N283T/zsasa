@@ -33,15 +33,34 @@ _BITMASK_MIN_N_POINTS = 1
 _BITMASK_MAX_N_POINTS = 1024
 
 
-def _validate_bitmask_params(algorithm: str, n_points: int, *, strict: bool = False) -> bool:
+def _resolve_bitmask_mode(use_bitmask: bool, bitmask: str | None) -> str | None:
+    """The bitmask mode asked for: "table", "filter" or None (no lookup table).
+
+    ``use_bitmask=True`` is the older spelling of ``bitmask="table"``.
+    """
+    if bitmask is None:
+        return "table" if use_bitmask else None
+    if bitmask not in ("table", "filter"):
+        msg = f"bitmask must be 'table', 'filter' or None, got {bitmask!r}"
+        raise ValueError(msg)
+    if use_bitmask and bitmask == "filter":
+        msg = "use_bitmask=True means bitmask='table' and cannot be combined with bitmask='filter'"
+        raise ValueError(msg)
+    return bitmask
+
+
+def _validate_bitmask_params(
+    algorithm: str, n_points: int, *, strict: bool = False, option: str = "use_bitmask=True"
+) -> bool:
     """Validate parameters for bitmask mode.
 
     Returns True if bitmask should be used, False if falling back to standard SR.
     Raises ValueError if algorithm is incompatible (not SR), or if strict=True
-    and n_points is outside the bitmask range.
+    and n_points is outside the bitmask range. ``option`` is how the caller
+    asked for the mode, for the messages.
     """
     if algorithm != "sr":
-        msg = "use_bitmask=True only supports algorithm='sr' (Shrake-Rupley)"
+        msg = f"{option} only supports algorithm='sr' (Shrake-Rupley)"
         raise ValueError(msg)
     if not (_BITMASK_MIN_N_POINTS <= n_points <= _BITMASK_MAX_N_POINTS):
         if strict:
@@ -51,7 +70,7 @@ def _validate_bitmask_params(algorithm: str, n_points: int, *, strict: bool = Fa
             )
             raise ValueError(msg)
         warnings.warn(
-            f"use_bitmask=True requires n_points in "
+            f"{option} requires n_points in "
             f"{_BITMASK_MIN_N_POINTS}..{_BITMASK_MAX_N_POINTS}, got {n_points}. "
             f"Falling back to standard Shrake-Rupley.",
             stacklevel=3,
@@ -127,6 +146,13 @@ _CDEF = """
         double* atom_areas, double* total_area
     );
 
+    // Shrake-Rupley with the lookup table as a filter (the areas of zsasa_calc_sr)
+    int zsasa_calc_sr_bitmask_filter(
+        const double* x, const double* y, const double* z, const double* radii,
+        size_t n_atoms, uint32_t n_points, double probe_radius, size_t n_threads,
+        double* atom_areas, double* total_area
+    );
+
     int zsasa_calc_sr_bitmask_corrected(
         const double* x, const double* y, const double* z, const double* radii,
         size_t n_atoms, uint32_t n_points, double probe_radius, size_t n_threads,
@@ -157,6 +183,19 @@ _CDEF = """
         const float* coordinates, size_t n_frames, size_t n_atoms,
         const float* radii, uint32_t n_points, float probe_radius,
         size_t n_threads, double correction_coeff, float* atom_areas
+    );
+
+    // Batch SASA with the lookup table as a filter (f64 and f32 internal precision)
+    int zsasa_calc_sr_batch_bitmask_filter(
+        const float* coordinates, size_t n_frames, size_t n_atoms,
+        const float* radii, uint32_t n_points, float probe_radius,
+        size_t n_threads, float* atom_areas
+    );
+
+    int zsasa_calc_sr_batch_bitmask_filter_f32(
+        const float* coordinates, size_t n_frames, size_t n_atoms,
+        const float* radii, uint32_t n_points, float probe_radius,
+        size_t n_threads, float* atom_areas
     );
 
     // Classifier functions

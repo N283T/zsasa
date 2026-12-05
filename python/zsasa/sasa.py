@@ -19,6 +19,7 @@ from zsasa._ffi import (
     ZSASA_ERROR_UNSUPPORTED_N_POINTS,
     ZSASA_OK,
     _get_lib,
+    _resolve_bitmask_mode,
     _validate_bitmask_params,
 )
 
@@ -114,6 +115,7 @@ def calculate_sasa(
     use_bitmask: bool = False,
     bitmask_correction: bool = False,
     bitmask_correction_coeff: float | None = None,
+    bitmask: Literal["table", "filter"] | None = None,
 ) -> SasaResult:
     """Calculate Solvent Accessible Surface Area (SASA).
 
@@ -128,12 +130,17 @@ def calculate_sasa(
         n_slices: Number of slices per atom (for LR algorithm). Default: 20.
         probe_radius: Water probe radius in Angstroms. Default: 1.4.
         n_threads: Number of threads to use. 0 = auto-detect. Default: 0.
-        use_bitmask: Use bitmask LUT optimization for SR algorithm.
-            Supports n_points 1..1024. Default: False.
+        use_bitmask: Same as ``bitmask="table"``. Default: False.
         bitmask_correction: Apply experimental bitmask exposed-fraction
-            correction. Requires use_bitmask=True. Default: False.
+            correction. Requires ``bitmask="table"``. Default: False.
         bitmask_correction_coeff: Optional non-negative correction coefficient.
             Defaults to the library's experimental coefficient when omitted.
+        bitmask: Use a precomputed occlusion table for the SR algorithm.
+            "table": the table decides every test point (fastest,
+            approximate). "filter": the table decides the test points it can
+            decide without rounding and the distance test decides the rest,
+            which gives the same areas as without the table in less time.
+            Supports n_points 1..1024. Default: None (no table).
 
     Returns:
         SasaResult containing total_area and per-atom atom_areas.
@@ -157,8 +164,9 @@ def calculate_sasa(
     n_slices = _validate_uint32_param("n_slices", n_slices)
     probe_radius = _validate_positive_finite_float("probe_radius", probe_radius)
     n_threads = _validate_size_t_param("n_threads", n_threads)
-    if bitmask_correction and not use_bitmask:
-        msg = "bitmask_correction=True requires use_bitmask=True"
+    bitmask_mode = _resolve_bitmask_mode(use_bitmask, bitmask)
+    if bitmask_correction and bitmask_mode != "table":
+        msg = "bitmask_correction=True requires use_bitmask=True or bitmask='table'"
         raise ValueError(msg)
     if bitmask_correction_coeff is not None and (
         bitmask_correction_coeff < 0 or not np.isfinite(bitmask_correction_coeff)
@@ -167,8 +175,12 @@ def calculate_sasa(
         raise ValueError(msg)
 
     # Validate bitmask constraints
-    if use_bitmask:
-        use_bitmask = _validate_bitmask_params(algorithm, n_points, strict=bitmask_correction)
+    if bitmask_mode is not None:
+        option = "use_bitmask=True" if bitmask is None else f"bitmask={bitmask!r}"
+        if not _validate_bitmask_params(
+            algorithm, n_points, strict=bitmask_correction, option=option
+        ):
+            bitmask_mode = None
 
     # Validate and convert inputs
     coords = np.ascontiguousarray(coords, dtype=np.float64)
@@ -209,7 +221,20 @@ def calculate_sasa(
     areas_ptr = ffi.cast("double*", atom_areas.ctypes.data)
 
     # Call the appropriate function
-    if use_bitmask:
+    if bitmask_mode == "filter":
+        result = lib.zsasa_calc_sr_bitmask_filter(
+            x_ptr,
+            y_ptr,
+            z_ptr,
+            radii_ptr,
+            n_atoms,
+            n_points,
+            probe_radius,
+            n_threads,
+            areas_ptr,
+            total_area,
+        )
+    elif bitmask_mode == "table":
         if bitmask_correction:
             coeff = 0.020 if bitmask_correction_coeff is None else bitmask_correction_coeff
             result = lib.zsasa_calc_sr_bitmask_corrected(
@@ -337,6 +362,7 @@ def calculate_sasa_batch(
     use_bitmask: bool = False,
     bitmask_correction: bool = False,
     bitmask_correction_coeff: float | None = None,
+    bitmask: Literal["table", "filter"] | None = None,
 ) -> BatchSasaResult:
     """Calculate SASA for multiple frames (batch processing).
 
@@ -353,12 +379,17 @@ def calculate_sasa_batch(
         n_threads: Number of threads to use. 0 = auto-detect. Default: 0.
         precision: Internal calculation precision: "f64" (default, higher precision)
             or "f32" (matches RustSASA/mdsasa-bolt for comparison). Default: "f64".
-        use_bitmask: Use bitmask LUT optimization for SR algorithm.
-            Supports n_points 1..1024. Default: False.
+        use_bitmask: Same as ``bitmask="table"``. Default: False.
         bitmask_correction: Apply experimental bitmask exposed-fraction
-            correction. Requires use_bitmask=True. Default: False.
+            correction. Requires ``bitmask="table"``. Default: False.
         bitmask_correction_coeff: Optional non-negative correction coefficient.
             Defaults to the library's experimental coefficient when omitted.
+        bitmask: Use a precomputed occlusion table for the SR algorithm.
+            "table": the table decides every test point (fastest,
+            approximate). "filter": the table decides the test points it can
+            decide without rounding and the distance test decides the rest,
+            which gives the same areas as without the table in less time.
+            Supports n_points 1..1024. Default: None (no table).
 
     Returns:
         BatchSasaResult containing per-atom SASA for all frames.
@@ -383,8 +414,9 @@ def calculate_sasa_batch(
     n_slices = _validate_uint32_param("n_slices", n_slices)
     probe_radius = _validate_positive_finite_float("probe_radius", probe_radius)
     n_threads = _validate_size_t_param("n_threads", n_threads)
-    if bitmask_correction and not use_bitmask:
-        msg = "bitmask_correction=True requires use_bitmask=True"
+    bitmask_mode = _resolve_bitmask_mode(use_bitmask, bitmask)
+    if bitmask_correction and bitmask_mode != "table":
+        msg = "bitmask_correction=True requires use_bitmask=True or bitmask='table'"
         raise ValueError(msg)
     if bitmask_correction_coeff is not None and (
         bitmask_correction_coeff < 0 or not np.isfinite(bitmask_correction_coeff)
@@ -393,8 +425,12 @@ def calculate_sasa_batch(
         raise ValueError(msg)
 
     # Validate bitmask constraints
-    if use_bitmask:
-        use_bitmask = _validate_bitmask_params(algorithm, n_points, strict=bitmask_correction)
+    if bitmask_mode is not None:
+        option = "use_bitmask=True" if bitmask is None else f"bitmask={bitmask!r}"
+        if not _validate_bitmask_params(
+            algorithm, n_points, strict=bitmask_correction, option=option
+        ):
+            bitmask_mode = None
 
     # Validate and convert inputs
     coordinates = np.ascontiguousarray(coordinates, dtype=np.float32)
@@ -429,7 +465,23 @@ def calculate_sasa_batch(
     areas_ptr = ffi.cast("float*", atom_areas.ctypes.data)
 
     # Call the appropriate batch function based on algorithm, precision, and bitmask
-    if use_bitmask:
+    if bitmask_mode == "filter":
+        filter_batch = (
+            lib.zsasa_calc_sr_batch_bitmask_filter_f32
+            if precision == "f32"
+            else lib.zsasa_calc_sr_batch_bitmask_filter
+        )
+        result = filter_batch(
+            coords_ptr,
+            n_frames,
+            n_atoms,
+            radii_ptr,
+            n_points,
+            probe_radius,
+            n_threads,
+            areas_ptr,
+        )
+    elif bitmask_mode == "table":
         coeff = 0.020 if bitmask_correction_coeff is None else bitmask_correction_coeff
         if precision == "f32":
             if bitmask_correction:

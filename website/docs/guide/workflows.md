@@ -611,7 +611,8 @@ The `[output.jsonl]` keys apply to batch JSONL output only. See [JSONL Output Op
 | `include_hetatm` | boolean | `false` | calc, batch | Include HETATM records |
 | `include_water` | boolean | `false` | calc, batch | Keep water, left out by default (`--include-water`) |
 | `exclude_residues` | string or array of strings | none | calc, batch | Residue names to leave out (`--exclude-residues`), e.g. `["SO4", "GOL"]` |
-| `use_bitmask` | boolean | `false` | calc, batch | Bitmask LUT optimization (SR only, `n_points` 1-1024) |
+| `bitmask` | string | none | calc, batch | [Bitmask lookup table](algorithms.mdx#bitmask-lut-optimization) (SR only, `n_points` 1-1024): `"table"` or `"filter"`, as for `--bitmask`. `--bitmask` or `--use-bitmask` on the command line takes precedence |
+| `use_bitmask` | boolean | `false` | calc, batch | The older key: `true` is `bitmask = "table"`. A file gives one of the two keys, not both (`InvalidFieldType`) |
 | `timing` | boolean | `false` | calc, batch | Print the timing breakdown. In `batch` only an `[analysis]` workflow reports it (the SASA time); a workflow with `[[jobs]]` warns that the key has no effect |
 | `quiet` | boolean | `false` | calc, batch | Suppress progress output. Batch workflows still report [failed inputs and jobs](#failures) |
 | `auth_chain` | boolean | `false` | calc, batch | Match chains and number residues by `auth_asym_id` / `auth_seq_id` (mmCIF/BinaryCIF). A job can override it with its own `auth_chain` |
@@ -714,7 +715,7 @@ name = "all"
 | `ccd`, `sdf` | `[classifier] ccd`, `sdf` |
 | `algorithm`, `threads`, `probe_radius`, `n_points`, `n_slices`, `precision`, `include_hydrogens`, `include_hetatm`, `use_bitmask`, `timing`, `quiet`, `auth_chain`, `residue_map` | the key of the same name in `[calculation]` |
 
-`version` is required, `kind` is optional, and `[[jobs]]` entries work as above. A legacy manifest cannot also contain sections such as `[input]` or `[calculation]`, and it cannot use the keys that only exist in the sectioned layout (`custom` classifiers, `[output.jsonl]`, `[analysis]`, `lr_trig`, `per_residue`, `rsa`, `polar`, `validate_only`): the file is rejected (`UnknownField`, or `InvalidClassifierConfig` for `classifier = "custom"`). New files should use the sectioned layout.
+`version` is required, `kind` is optional, and `[[jobs]]` entries work as above. A legacy manifest cannot also contain sections such as `[input]` or `[calculation]`, and it cannot use the keys that only exist in the sectioned layout (`custom` classifiers, `[output.jsonl]`, `[analysis]`, `lr_trig`, `bitmask`, `per_residue`, `rsa`, `polar`, `validate_only`): the file is rejected (`UnknownField`, or `InvalidClassifierConfig` for `classifier = "custom"`). New files should use the sectioned layout.
 
 ## Reference
 

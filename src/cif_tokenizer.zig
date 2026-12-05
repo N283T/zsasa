@@ -121,6 +121,233 @@ pub const Tokenizer = struct {
         return self.readUnquotedValue();
     }
 
+    /// The next token when it is an unquoted value that can be told from its
+    /// first bytes, the same value `next` would return; null otherwise, with
+    /// the tokenizer left where it was, for the caller to call `next`.
+    ///
+    /// Null covers the end of the source, comments, quoted strings, text
+    /// blocks, tags and anything that could be a `data_`, `loop_` or `save_`
+    /// keyword (those have `_` as fifth byte).
+    pub fn nextPlainValue(self: *Tokenizer) ?[]const u8 {
+        const source = self.source;
+        var pos = self.pos;
+        var line = self.line;
+        var col = self.col;
+        while (pos < source.len) {
+            const c = source[pos];
+            if (c == ' ' or c == '\t' or c == '\r') {
+                pos += 1;
+                col += 1;
+            } else if (c == '\n') {
+                pos += 1;
+                line += 1;
+                col = 1;
+            } else break;
+        }
+        if (pos >= source.len) return null;
+
+        switch (source[pos]) {
+            '#', '\'', '"', '_' => return null,
+            ';' => if (col == 1) return null,
+            'd', 'D', 'l', 'L', 's', 'S' => if (pos + 4 < source.len and source[pos + 4] == '_') return null,
+            else => {},
+        }
+
+        var end = pos + 1;
+        while (end < source.len and !whitespace[source[end]]) end += 1;
+        self.pos = end;
+        self.line = line;
+        self.col = col + (end - pos);
+        return source[pos..end];
+    }
+
+    /// Read plain values (see `nextPlainValue`) into `out` until it is full
+    /// or the next token is not one, and return how many were read. The
+    /// tokenizer is left after the last value read or in the whitespace that
+    /// follows it.
+    ///
+    /// The source is taken 64 bytes at a time: one comparison gives the
+    /// whitespace positions of a block as a bit mask, and the values are the
+    /// runs between them.
+    pub fn nextPlainValues(self: *Tokenizer, out: [][]const u8) usize {
+        const source = self.source;
+        const Block = @Vector(block_len, u8);
+        var n: usize = 0;
+
+        // A block is read whole, and a value that starts in it may be checked
+        // for a keyword four bytes on
+        blocks: while (n < out.len and self.pos + block_len + 4 <= source.len) {
+            const base = self.pos;
+            const block: Block = source[base..][0..block_len].*;
+            const is_newline = block == @as(Block, @splat('\n'));
+            const is_other_blank = (block == @as(Block, @splat(' '))) | (block == @as(Block, @splat('\t'))) | (block == @as(Block, @splat('\r')));
+            const newlines: u64 = @bitCast(is_newline);
+            const blank: u64 = @bitCast(is_newline | is_other_blank);
+
+            // Bytes of the block consumed so far
+            var used: usize = 0;
+            var stop = false;
+            while (n < out.len) {
+                const rest = ~blank >> @intCast(used);
+                if (rest == 0) {
+                    // Only whitespace is left in the block
+                    used = block_len;
+                    break;
+                }
+                const start = used + @ctz(rest);
+                const after = blank >> @intCast(start);
+                if (after == 0) {
+                    // The value runs to the end of the block
+                    if (start == 0) break :blocks;
+                    used = start;
+                    break;
+                }
+                const end = start + @ctz(after);
+
+                const first = source[base + start];
+                const class = start_class[first];
+                if (class != .plain) {
+                    stop = switch (class) {
+                        .plain => unreachable,
+                        .other => true,
+                        .keyword => source[base + start + 4] == '_',
+                        .semicolon => base + start == 0 or source[base + start - 1] == '\n',
+                    };
+                    if (stop) {
+                        used = start;
+                        break;
+                    }
+                }
+                out[n] = source[base + start .. base + end];
+                n += 1;
+                used = end;
+            }
+
+            // Line and column after the consumed bytes
+            const consumed_mask: u64 = if (used == block_len) ~@as(u64, 0) else (@as(u64, 1) << @intCast(used)) - 1;
+            const consumed_newlines = newlines & consumed_mask;
+            if (consumed_newlines != 0) {
+                self.line += @popCount(consumed_newlines);
+                self.col = used - (63 - @as(usize, @clz(consumed_newlines)));
+            } else {
+                self.col += used;
+            }
+            self.pos = base + used;
+            if (stop) return n;
+        }
+
+        // The end of the source, and values of a block or longer
+        while (n < out.len) {
+            out[n] = self.nextPlainValue() orelse break;
+            n += 1;
+        }
+        return n;
+    }
+
+    /// Skip plain values (see `nextPlainValue`) until the next token is not
+    /// one, and return how many were skipped: what calling `nextPlainValue`
+    /// until it returns null does, without looking at each value. The
+    /// tokenizer is left at the token that ended the run or in the whitespace
+    /// before it.
+    ///
+    /// A 64-byte block in which no value starts with a byte that could make
+    /// it something else is passed over as a whole.
+    pub fn skipPlainValues(self: *Tokenizer) usize {
+        const source = self.source;
+        const Block = @Vector(block_len, u8);
+        var n: usize = 0;
+        // Whether `pos` is known to be between two tokens. It is on entry and
+        // after a value read on its own; a block passed over as a whole may
+        // end inside a value.
+        var between_tokens = true;
+
+        while (self.pos + block_len + 4 <= source.len) {
+            const base = self.pos;
+            const block: Block = source[base..][0..block_len].*;
+            const is_newline = block == @as(Block, @splat('\n'));
+            const is_other_blank = (block == @as(Block, @splat(' '))) | (block == @as(Block, @splat('\t'))) | (block == @as(Block, @splat('\r')));
+            const newlines: u64 = @bitCast(is_newline);
+            const blank: u64 = @bitCast(is_newline | is_other_blank);
+
+            // A value starts at a byte that follows whitespace, and at the
+            // first byte of the block when the tokenizer is between tokens
+            const after_blank = between_tokens or whitespace[source[base - 1]];
+            const starts = ~blank & ((blank << 1) | @intFromBool(after_blank));
+
+            // Starts that need a closer look: comments, quotes and tags, a
+            // semicolon at the start of a line, and a keyword letter with `_`
+            // four bytes on (unknown for the last four bytes of the block)
+            const lower = block | @as(Block, @splat(0x20));
+            const is_keyword_letter = (lower == @as(Block, @splat('d'))) | (lower == @as(Block, @splat('l'))) | (lower == @as(Block, @splat('s')));
+            const is_underscore = block == @as(Block, @splat('_'));
+            const is_other_start = (block == @as(Block, @splat('#'))) | (block == @as(Block, @splat('\''))) | (block == @as(Block, @splat('"'))) | is_underscore;
+            const underscores: u64 = @bitCast(is_underscore);
+            const keyword_letters: u64 = @bitCast(is_keyword_letter);
+            const semicolons: u64 = @bitCast(block == @as(Block, @splat(';')));
+            const after_newline = base == 0 or source[base - 1] == '\n';
+            const unclear = @as(u64, @bitCast(is_other_start)) |
+                (keyword_letters & ((underscores >> 4) | (@as(u64, 0xF) << 60))) |
+                (semicolons & ((newlines << 1) | @intFromBool(after_newline)));
+            const stops = starts & unclear;
+
+            const used: usize = if (stops == 0) block_len else @ctz(stops);
+            const consumed_mask: u64 = if (used == block_len) ~@as(u64, 0) else (@as(u64, 1) << @intCast(used)) - 1;
+            n += @popCount(starts & consumed_mask);
+            const consumed_newlines = newlines & consumed_mask;
+            if (consumed_newlines != 0) {
+                self.line += @popCount(consumed_newlines);
+                self.col = used - (63 - @as(usize, @clz(consumed_newlines)));
+            } else {
+                self.col += used;
+            }
+            self.pos = base + used;
+
+            between_tokens = stops != 0;
+            if (stops != 0) {
+                // At the start of a token that may or may not be a plain value
+                if (self.nextPlainValue() == null) return n;
+                n += 1;
+            }
+        }
+
+        // The last block may have ended inside a value: finish it
+        if (!between_tokens and !whitespace[source[self.pos - 1]]) {
+            const start = self.pos;
+            while (self.pos < source.len and !whitespace[source[self.pos]]) self.pos += 1;
+            self.col += self.pos - start;
+        }
+        while (self.nextPlainValue() != null) n += 1;
+        return n;
+    }
+
+    const block_len = 64;
+
+    /// What the first byte of a token says about it.
+    const StartClass = enum(u8) {
+        /// An unquoted value
+        plain,
+        /// A keyword if the fifth byte is `_`, else an unquoted value
+        keyword,
+        /// A text block at the start of a line, else an unquoted value
+        semicolon,
+        /// A comment, quoted string or tag
+        other,
+    };
+
+    const start_class: [256]StartClass = blk: {
+        var table: [256]StartClass = @splat(.plain);
+        for ("dDlLsS") |c| table[c] = .keyword;
+        for ("#'\"_") |c| table[c] = .other;
+        table[';'] = .semicolon;
+        break :blk table;
+    };
+
+    const whitespace: [256]bool = blk: {
+        var table: [256]bool = @splat(false);
+        for (" \t\r\n") |c| table[c] = true;
+        break :blk table;
+    };
+
     /// A token and the bytes of the source it was read from
     pub const Spanned = struct {
         token: Token,
@@ -333,17 +560,17 @@ pub const Tokenizer = struct {
 };
 
 /// Check if a value is the CIF "inapplicable" marker
-pub fn isInapplicable(value: []const u8) bool {
-    return std.mem.eql(u8, value, ".");
+pub inline fn isInapplicable(value: []const u8) bool {
+    return value.len == 1 and value[0] == '.';
 }
 
 /// Check if a value is the CIF "unknown" marker
-pub fn isUnknown(value: []const u8) bool {
-    return std.mem.eql(u8, value, "?");
+pub inline fn isUnknown(value: []const u8) bool {
+    return value.len == 1 and value[0] == '?';
 }
 
 /// Check if a value is null (either . or ?)
-pub fn isNull(value: []const u8) bool {
+pub inline fn isNull(value: []const u8) bool {
     return isInapplicable(value) or isUnknown(value);
 }
 
@@ -521,4 +748,126 @@ test "fuzz tokenizer" {
             "'it''s ok'",
         },
     });
+}
+
+/// Tokenize `source` with `next` alone and with plain values read ahead,
+/// `batch` at a time, and expect the same tokens and positions.
+fn expectPlainValuesAgree(source: []const u8, batch: usize) !void {
+    var reference = Tokenizer.init(source);
+    var fast = Tokenizer.init(source);
+    var buffer: [7][]const u8 = undefined;
+    while (true) {
+        const n = fast.nextPlainValues(buffer[0..batch]);
+        for (buffer[0..n]) |value| {
+            const expected = reference.next();
+            try std.testing.expectEqual(Token.value, std.meta.activeTag(expected));
+            try std.testing.expectEqual(expected.value.ptr, value.ptr);
+            try std.testing.expectEqual(expected.value.len, value.len);
+        }
+        if (n == batch) continue;
+
+        // The read-ahead stopped: both read the next token with `next`
+        const expected = reference.next();
+        const actual = fast.next();
+        try std.testing.expectEqual(std.meta.activeTag(expected), std.meta.activeTag(actual));
+        if (expected.getString()) |text| {
+            try std.testing.expectEqual(text.ptr, actual.getString().?.ptr);
+            try std.testing.expectEqual(text.len, actual.getString().?.len);
+        }
+        try std.testing.expectEqual(reference.pos, fast.pos);
+        try std.testing.expectEqual(reference.line, fast.line);
+        try std.testing.expectEqual(reference.col, fast.col);
+        if (expected == .eof or expected == .err) break;
+    }
+}
+
+/// `text` `n` times.
+fn repeat(comptime text: []const u8, comptime n: usize) *const [text.len * n]u8 {
+    return comptime blk: {
+        var out: [text.len * n]u8 = undefined;
+        for (0..n) |i| @memcpy(out[i * text.len ..][0..text.len], text);
+        const final = out;
+        break :blk &final;
+    };
+}
+
+/// Tokenize `source` with plain values read one at a time and skipped in
+/// runs, and expect the same counts, tokens and positions.
+fn expectSkipAgrees(source: []const u8) !void {
+    var reference = Tokenizer.init(source);
+    var fast = Tokenizer.init(source);
+    while (true) {
+        var n_expected: usize = 0;
+        while (reference.nextPlainValue() != null) n_expected += 1;
+        try std.testing.expectEqual(n_expected, fast.skipPlainValues());
+
+        const expected = reference.next();
+        const actual = fast.next();
+        try std.testing.expectEqual(std.meta.activeTag(expected), std.meta.activeTag(actual));
+        if (expected.getString()) |text| {
+            try std.testing.expectEqual(text.ptr, actual.getString().?.ptr);
+            try std.testing.expectEqual(text.len, actual.getString().?.len);
+        }
+        try std.testing.expectEqual(reference.pos, fast.pos);
+        try std.testing.expectEqual(reference.line, fast.line);
+        try std.testing.expectEqual(reference.col, fast.col);
+        if (expected == .eof or expected == .err) break;
+    }
+}
+
+test "plain values read ahead are the tokens of next" {
+    const long_value = repeat("x", 150);
+    const sources = [_][]const u8{
+        "",
+        " ",
+        "\n\n\n",
+        "1 2 3",
+        repeat("ATOM 1 N N . MET A 1 1 ? -21.198 -17.062 3.056 1.00 50.12 ? 1 MET A N 1\n", 9),
+        repeat("ATOM   1   N  N   . SER A 1 1  ? 1.0 2.0 3.0\r\nATOM\t2 C 'C A' . LEU B 1 2 ? 4.0 5.0 6.0\r\n", 5),
+        // Keywords, and values that only start like them
+        "data_X loop_ _a.b 1 2 save_f save_ stop_ SER LEU ASP data loop save dat_ da_a_ LOOP_ DATA_y sav",
+        "S\nL\nD\n_tag v\nSD1__ x\nabcd_ 1\nlo_p_ 2\nlxxx_yy 3",
+        // Text blocks: a semicolon starts one only in the first column
+        "a ;b c\n;text block\nmore\n;\nd ;e\n; another\n;\n;x\n;",
+        "1 2\n;unterminated",
+        // Quoted strings and comments
+        "'a b' \"c d\" e'f g\"h # comment 1 2\ni #j\n#k\n l",
+        "'unterminated 1 2 3",
+        "a#b c#d\n# full line\n e",
+        // Values and gaps longer than a block
+        long_value ++ " 1 " ++ long_value ++ "\n" ++ long_value,
+        "1" ++ repeat(" ", 200) ++ "2\n" ++ repeat("\n", 130) ++ "3 " ++ long_value ++ " _t 4",
+        repeat(" ", 63) ++ "ab " ++ repeat(" ", 61) ++ "cd" ++ repeat(" ", 64) ++ ";e\n" ++ repeat(" ", 63) ++ "\n;f\n;\n" ++ repeat("9 ", 80),
+        repeat("v ", 31) ++ "data_z " ++ repeat("w ", 40) ++ "\n;t\n;\n" ++ repeat("u ", 70) ++ "'q' " ++ repeat("p ", 70),
+        // Tokens that start right after a keyword or the end of a text block
+        "loop_abc 1 2 loop_'q' loop_;x " ++ repeat("7 ", 60) ++ "loop_def " ++ repeat("8 ", 60),
+        ";t\n;abc d\n;u\n;'v w' " ++ repeat("x ", 70) ++ "\n;y\n;z1 " ++ repeat("x ", 70),
+        // Other control characters are not whitespace
+        "a\x0bb c\x0cd \x00 e\x1ff " ++ repeat("g ", 40),
+    };
+    for (sources) |source| {
+        for (1..8) |batch| try expectPlainValuesAgree(source, batch);
+        try expectSkipAgrees(source);
+    }
+
+    // Every way a block can be cut: the same rows after 0 to 70 blanks
+    const rows = repeat("ATOM 12 CA C . SER A 1 3 ? 1.5 -2.5 3.25\n;text\n;\nLEU 'q r' dx 7 loop_ _x.y 1\n", 4);
+    var padded: [70 + rows.len]u8 = undefined;
+    for (0..71) |lead| {
+        @memset(padded[0..lead], ' ');
+        @memcpy(padded[lead..][0..rows.len], rows);
+        try expectPlainValuesAgree(padded[0 .. lead + rows.len], 5);
+        try expectSkipAgrees(padded[0 .. lead + rows.len]);
+    }
+
+    // Random sources over the bytes that matter
+    var prng = std.Random.DefaultPrng.init(11);
+    const alphabet = "    \n\n\t\r;'\"#_dlsSD_ax19.-?";
+    var random_source: [400]u8 = undefined;
+    for (0..3000) |_| {
+        const len = prng.random().uintLessThan(usize, random_source.len + 1);
+        for (random_source[0..len]) |*c| c.* = alphabet[prng.random().uintLessThan(usize, alphabet.len)];
+        try expectPlainValuesAgree(random_source[0..len], 1 + prng.random().uintLessThan(usize, 7));
+        try expectSkipAgrees(random_source[0..len]);
+    }
 }

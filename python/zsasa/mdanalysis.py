@@ -333,6 +333,7 @@ class SASAAnalysis:
         use_bitmask: bool = False,
         bitmask_correction: bool = False,
         bitmask_correction_coeff: float | None = None,
+        bitmask: Literal["table", "filter"] | None = None,
     ) -> SASAAnalysis:
         """Run the SASA analysis.
 
@@ -363,12 +364,18 @@ class SASAAnalysis:
         store_atom_areas : bool, optional
             Store per-atom SASA in results.atom_area. Set False to retain only
             totals and residue aggregates.
+        bitmask : {"table", "filter"}, optional
+            Use a precomputed occlusion table for the SR algorithm.
+            "table": the table decides every test point (fastest,
+            approximate). "filter": the table decides the test points it
+            can decide without rounding and the distance test decides the
+            rest, which gives the same areas as without the table in less
+            time. Supports n_points 1..1024. Default: None (no table).
         use_bitmask : bool, optional
-            Use bitmask LUT optimization for SR algorithm.
-            Supports n_points 1..1024. Default: False.
+            Same as ``bitmask="table"``. Default: False.
         bitmask_correction : bool, optional
             Apply experimental bitmask exposed-fraction correction.
-            Requires use_bitmask=True. Default: False.
+            Requires ``bitmask="table"``. Default: False.
         bitmask_correction_coeff : float, optional
             Override the experimental correction coefficient.
             None uses the library default.
@@ -415,6 +422,7 @@ class SASAAnalysis:
                     use_bitmask=use_bitmask,
                     bitmask_correction=bitmask_correction,
                     bitmask_correction_coeff=bitmask_correction_coeff,
+                    bitmask=bitmask,
                 ).atom_areas
             if algorithm == "lr":
                 return calculate_sasa_batch(
@@ -427,6 +435,7 @@ class SASAAnalysis:
                     use_bitmask=use_bitmask,
                     bitmask_correction=bitmask_correction,
                     bitmask_correction_coeff=bitmask_correction_coeff,
+                    bitmask=bitmask,
                 ).atom_areas
             msg = f"Unknown algorithm: {algorithm}. Use 'sr' or 'lr'."
             raise ValueError(msg)
@@ -497,6 +506,7 @@ def compute_sasa(
     use_bitmask: bool = False,
     bitmask_correction: bool = False,
     bitmask_correction_coeff: float | None = None,
+    bitmask: Literal["table", "filter"] | None = None,
 ) -> NDArray[np.float32]:
     """Compute SASA for MDAnalysis Universe or AtomGroup.
 
@@ -530,12 +540,18 @@ def compute_sasa(
         selected frames in one batch.
     mode : {"atom", "residue", "total"}, optional
         Output mode (default: "atom").
+    bitmask : {"table", "filter"}, optional
+        Use a precomputed occlusion table for the SR algorithm.
+        "table": the table decides every test point (fastest,
+        approximate). "filter": the table decides the test points it
+        can decide without rounding and the distance test decides the
+        rest, which gives the same areas as without the table in less
+        time. Supports n_points 1..1024. Default: None (no table).
     use_bitmask : bool, optional
-        Use bitmask LUT optimization for SR algorithm.
-        Supports n_points 1..1024. Default: False.
+        Same as ``bitmask="table"``. Default: False.
     bitmask_correction : bool, optional
         Apply experimental bitmask exposed-fraction correction.
-        Requires use_bitmask=True. Default: False.
+        Requires ``bitmask="table"``. Default: False.
     bitmask_correction_coeff : float, optional
         Override the experimental correction coefficient.
         None uses the library default.
@@ -564,6 +580,7 @@ def compute_sasa(
         use_bitmask=use_bitmask,
         bitmask_correction=bitmask_correction,
         bitmask_correction_coeff=bitmask_correction_coeff,
+        bitmask=bitmask,
     )
 
     if mode == "total":

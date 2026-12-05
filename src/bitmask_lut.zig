@@ -1,6 +1,8 @@
 const std = @import("std");
 const types = @import("types.zig");
 const test_points = @import("test_points.zig");
+const shrake_rupley_sandwich = @import("shrake_rupley_sandwich.zig");
+const test_support = @import("test_support.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -17,6 +19,52 @@ comptime {
 pub fn isSupportedNPoints(n: u32) bool {
     return n >= 1 and n <= max_n_points;
 }
+
+/// How a Shrake-Rupley calculation uses the lookup table (`--bitmask=MODE`).
+pub const Mode = enum {
+    /// The table decides every test point: fastest, and approximate, because
+    /// neighbor directions and distances are rounded to the cells of the table.
+    table,
+    /// The table decides the test points it can decide without rounding, and
+    /// the distance test of the plain algorithm decides the rest: the areas
+    /// are those of the plain algorithm.
+    filter,
+
+    pub fn parse(text: []const u8) ?Mode {
+        return std.meta.stringToEnum(Mode, text);
+    }
+};
+
+/// The `--bitmask=MODE` and `--use-bitmask` options of one command line.
+/// `--use-bitmask` is the older spelling of `--bitmask=table`.
+pub const ModeOption = struct {
+    mode: ?Mode = null,
+    use_bitmask_given: bool = false,
+
+    pub const Error = error{ UnknownBitmaskMode, ConflictingBitmaskOptions };
+
+    /// `--bitmask=text`. Prints the reason when it fails.
+    pub fn setMode(self: *ModeOption, text: []const u8) Error!void {
+        const mode = Mode.parse(text) orelse {
+            std.debug.print("Error: --bitmask needs a mode, --bitmask=table or --bitmask=filter (got '{s}')\n", .{text});
+            return error.UnknownBitmaskMode;
+        };
+        if (mode == .filter and self.use_bitmask_given) return conflict();
+        self.mode = mode;
+    }
+
+    /// `--use-bitmask`. Prints the reason when it fails.
+    pub fn setUseBitmask(self: *ModeOption) Error!void {
+        if (self.mode == .filter) return conflict();
+        self.use_bitmask_given = true;
+        self.mode = .table;
+    }
+
+    fn conflict() Error {
+        std.debug.print("Error: --use-bitmask means --bitmask=table and cannot be combined with --bitmask=filter\n", .{});
+        return error.ConflictingBitmaskOptions;
+    }
+};
 
 /// Generic bitmask lookup table for occlusion-based SASA calculation.
 /// Precomputes, for every (direction, angle) pair, which test points on a unit
@@ -45,12 +93,30 @@ pub fn BitmaskLutGen(comptime T: type) type {
         n_points: u32,
         /// Bitmask for valid bits in the last word (handles n_points not multiple of 64).
         last_word_mask: u64,
+        /// When set, the kernels use this table as a filter and return the
+        /// areas of the plain algorithm; `masks` and `dir_vectors` are then empty.
+        sandwich: ?shrake_rupley_sandwich.SandwichLutGen(T) = null,
         allocator: Allocator,
 
         /// Build the lookup table for the given n_points.
         /// Returns error.UnsupportedNPoints if n_points is not in 1..1024.
         pub fn init(allocator: Allocator, n_points_val: u32) !Self {
             return initVariant(allocator, n_points_val, 0);
+        }
+
+        /// Build the table of the filter mode (`Mode.filter`).
+        pub fn initFilter(allocator: Allocator, n_points_val: u32, options: shrake_rupley_sandwich.Options) !Self {
+            var sandwich = try shrake_rupley_sandwich.SandwichLutGen(T).init(allocator, n_points_val, options);
+            errdefer sandwich.deinit();
+            return Self{
+                .masks = &.{},
+                .dir_vectors = &.{},
+                .words = sandwich.words,
+                .n_points = n_points_val,
+                .last_word_mask = sandwich.last_word_mask,
+                .sandwich = sandwich,
+                .allocator = allocator,
+            };
         }
 
         /// Build a deterministic rotated test-point variant of the lookup table.
@@ -137,6 +203,7 @@ pub fn BitmaskLutGen(comptime T: type) type {
         }
 
         pub fn deinit(self: *Self) void {
+            if (self.sandwich) |*sandwich| sandwich.deinit();
             self.allocator.free(self.masks);
             self.allocator.free(self.dir_vectors);
         }
@@ -416,6 +483,39 @@ test "BitmaskLutf32 init and deinit" {
 
     try std.testing.expectEqual(@as(usize, 2), lut.words);
     try std.testing.expectEqual(@as(u32, 128), lut.n_points);
+}
+
+test "ModeOption: --bitmask=MODE and --use-bitmask" {
+    var muted = test_support.muteStderr();
+    defer muted.restore();
+
+    var option: ModeOption = .{};
+    try option.setMode("table");
+    try std.testing.expectEqual(Mode.table, option.mode.?);
+    try option.setMode("filter");
+    try std.testing.expectEqual(Mode.filter, option.mode.?);
+
+    // The last --bitmask wins
+    try option.setMode("table");
+    try option.setUseBitmask();
+    try std.testing.expectEqual(Mode.table, option.mode.?);
+    try option.setMode("table");
+
+    try std.testing.expectError(error.UnknownBitmaskMode, option.setMode(""));
+    try std.testing.expectError(error.UnknownBitmaskMode, option.setMode("Table"));
+    try std.testing.expectError(error.UnknownBitmaskMode, option.setMode("exact"));
+    try std.testing.expectError(error.UnknownBitmaskMode, option.setMode("input.pdb"));
+
+    // --use-bitmask is --bitmask=table: with filter it is a contradiction,
+    // in either order
+    try std.testing.expectError(error.ConflictingBitmaskOptions, option.setMode("filter"));
+    var filter_first: ModeOption = .{};
+    try filter_first.setMode("filter");
+    try std.testing.expectError(error.ConflictingBitmaskOptions, filter_first.setUseBitmask());
+
+    var alias_only: ModeOption = .{};
+    try alias_only.setUseBitmask();
+    try std.testing.expectEqual(Mode.table, alias_only.mode.?);
 }
 
 test "isSupportedNPoints" {

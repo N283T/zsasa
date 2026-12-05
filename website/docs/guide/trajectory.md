@@ -77,7 +77,8 @@ zsasa traj trajectory.xtc topology.pdb -o sasa_results.csv
 | `--include-water` | Keep water residues in the calculation; by default the trajectory's water atoms are skipped in each frame | water left out |
 | `--exclude-residues=NAMES` | Leave out the residues with these names as well (comma-separated), for example `NA,CL` | none |
 | `--ccd=PATH`, `--sdf=PATH` | External CCD dictionary and SDF bond topology for the `ccd` classifier | none |
-| `--use-bitmask` | [Bitmask LUT optimization](algorithms.mdx#bitmask-lut-optimization) (SR only, `--n-points` 1-1024) | off |
+| `--bitmask=MODE` | [Bitmask lookup table](algorithms.mdx#bitmask-lut-optimization) (SR only, `--n-points` 1-1024): `table` (fastest, approximate) or `filter` (the results of plain SR in less time) | off |
+| `--use-bitmask` | Same as `--bitmask=table` | off |
 | `--bitmask-lut-mode=MODE`, `--bitmask-correction`, `--bitmask-correction-coeff=V` | Bitmask variants; see [Algorithms](algorithms.mdx#experimental-bias-correction) | `single`, off, `0.020` |
 | `--batch-size=N` | Frames per batch (omit for auto) | auto |
 | `-q, --quiet` | Suppress progress output | off |

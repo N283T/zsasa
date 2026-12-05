@@ -91,6 +91,7 @@ pub const BatchConfig = struct {
     residue_exclusion: types.ResidueExclusion = .{},
     use_bitmask: bool = false, // Use bitmask LUT optimization for SR (n_points must be 1..1024)
     bitmask_correction: bool = false, // Experimental exposed-fraction correction for bitmask SR
+    bitmask_filter: bool = false, // --bitmask=filter: the table as a filter, the result of plain SR
     bitmask_correction_coeff: f64 = shrake_rupley_bitmask.default_bitmask_correction_coeff,
     adaptive_sr: bool = false, // Experimental two-stage bitmask SR for batch mode
     coarse_points: u32 = 64,
@@ -151,8 +152,14 @@ const BatchLuts = struct {
         }
 
         switch (config.precision) {
-            .f64 => luts.lut_f64 = try bitmask_lut.BitmaskLut.init(allocator, config.n_points),
-            .f32 => luts.lut_f32 = try bitmask_lut.BitmaskLutGen(f32).init(allocator, config.n_points),
+            .f64 => luts.lut_f64 = if (config.bitmask_filter)
+                try bitmask_lut.BitmaskLut.initFilter(allocator, config.n_points, .{})
+            else
+                try bitmask_lut.BitmaskLut.init(allocator, config.n_points),
+            .f32 => luts.lut_f32 = if (config.bitmask_filter)
+                try bitmask_lut.BitmaskLutGen(f32).initFilter(allocator, config.n_points, .{})
+            else
+                try bitmask_lut.BitmaskLutGen(f32).init(allocator, config.n_points),
         }
         return luts;
     }
@@ -1171,6 +1178,8 @@ fn applyBuiltinClassifier(
         var needed: std.StringHashMapUnmanaged(void) = .empty;
         defer needed.deinit(input.allocator);
         for (0..n) |i| {
+            // The atoms of a residue follow each other: look a name up once
+            if (i > 0 and std.meta.eql(residues[i], residues[i - 1])) continue;
             const res = residues[i].slice();
             if (!classifier_ccd.CcdClassifier.isHardcoded(res)) {
                 try needed.put(input.allocator, res, {});
@@ -2953,6 +2962,8 @@ pub const BatchArgs = struct {
     include_water: bool = false,
     exclude_residues: []const u8 = "",
     use_bitmask: bool = false,
+    bitmask_filter: bool = false,
+    bitmask_option: bitmask_lut.ModeOption = .{}, // --bitmask / --use-bitmask as given
     bitmask_correction: bool = false,
     bitmask_correction_coeff: f64 = shrake_rupley_bitmask.default_bitmask_correction_coeff,
     adaptive_sr: bool = false,
@@ -2999,6 +3010,13 @@ pub const BatchArgs = struct {
     profile_stages_explicit: bool = false,
     input_io_explicit: bool = false,
     jsonl_decimals_explicit: bool = false,
+
+    /// Take the mode over from `bitmask_option` after --bitmask or --use-bitmask.
+    fn applyBitmaskOption(self: *BatchArgs) void {
+        self.use_bitmask = true;
+        self.bitmask_filter = self.bitmask_option.mode == .filter;
+        self.use_bitmask_explicit = true;
+    }
 };
 
 // Parse helper functions (local to batch.zig)
@@ -3671,10 +3689,23 @@ pub fn parseArgs(args: []const []const u8, start_idx: usize) BatchArgs {
             result.exclude_residues = args[i];
             result.exclude_residues_explicit = true;
         }
-        // --use-bitmask
+        // --bitmask=MODE or --bitmask MODE
+        else if (std.mem.startsWith(u8, arg, "--bitmask=")) {
+            result.bitmask_option.setMode(arg["--bitmask=".len..]) catch std.process.exit(1);
+            result.applyBitmaskOption();
+        } else if (std.mem.eql(u8, arg, "--bitmask")) {
+            i += 1;
+            if (i >= args.len) {
+                std.debug.print("Error: Missing value for --bitmask (table or filter)\n", .{});
+                std.process.exit(1);
+            }
+            result.bitmask_option.setMode(args[i]) catch std.process.exit(1);
+            result.applyBitmaskOption();
+        }
+        // --use-bitmask (the older spelling of --bitmask=table)
         else if (std.mem.eql(u8, arg, "--use-bitmask")) {
-            result.use_bitmask = true;
-            result.use_bitmask_explicit = true;
+            result.bitmask_option.setUseBitmask() catch std.process.exit(1);
+            result.applyBitmaskOption();
         }
         // --bitmask-correction
         else if (std.mem.eql(u8, arg, "--bitmask-correction")) {
@@ -3923,14 +3954,21 @@ pub fn printHelp(io: std.Io, program_name: []const u8) void {
         \\    --include-water     Keep water (HOH, WAT, SOL, TIP3, ...; default: removed)
         \\    --exclude-residues=NAMES
         \\                        Leave out these residues, e.g. SO4,GOL,EDO
-        \\    --use-bitmask       Use bitmask LUT optimization for SR algorithm
-        \\                        (n-points must be 1..1024)
+        \\    --bitmask=MODE      Use a precomputed occlusion table for the sr algorithm
+        \\                        (n-points must be 1..1024):
+        \\                        table   the table decides every test point; fastest,
+        \\                                approximate
+        \\                        filter  the table decides the test points it can
+        \\                                decide without rounding and the distance
+        \\                                test the rest; same result as plain sr
+        \\    --use-bitmask       Same as --bitmask=table
         \\    --bitmask-correction
         \\                        Experimental correction for bitmask quantization bias
-        \\                        Requires --use-bitmask
+        \\                        Requires --bitmask=table
         \\    --bitmask-correction-coeff=V
         \\                        Override correction coefficient (default: 0.020)
         \\    --adaptive-sr       Experimental adaptive two-stage bitmask SR
+        \\                        Requires --bitmask=table
         \\    --coarse-points=N   Coarse adaptive points (default: 64)
         \\    --fine-points=N     Fine adaptive points (default: --n-points or 256)
         \\    --adaptive-low=X    Coarse accept low exposed fraction (default: 0.10)
@@ -4039,6 +4077,10 @@ fn applyWorkflowToBatchConfig(
     }
     if (!args.use_bitmask_explicit) {
         if (calculation.use_bitmask) |v| config.use_bitmask = v;
+        if (calculation.bitmask) |mode| {
+            config.use_bitmask = true;
+            config.bitmask_filter = mode == .filter;
+        }
     }
     if (calculation.auth_chain) |v| config.use_auth_chain = v;
     if (!args.alt_loc_explicit) {
@@ -4086,7 +4128,10 @@ fn applyCliOverrides(config: *BatchConfig, args: BatchArgs) void {
     if (args.include_hetatm_explicit) config.include_hetatm = args.include_hetatm;
     if (args.include_water_explicit) config.residue_exclusion.water = !args.include_water;
     if (args.exclude_residues_explicit) config.residue_exclusion.names_csv = args.exclude_residues;
-    if (args.use_bitmask_explicit) config.use_bitmask = args.use_bitmask;
+    if (args.use_bitmask_explicit) {
+        config.use_bitmask = args.use_bitmask;
+        config.bitmask_filter = args.bitmask_filter;
+    }
     if (args.bitmask_correction_explicit) config.bitmask_correction = args.bitmask_correction;
     if (args.bitmask_correction_coeff_explicit) config.bitmask_correction_coeff = args.bitmask_correction_coeff;
     if (args.use_auth_chain) config.use_auth_chain = true;
@@ -4099,17 +4144,17 @@ fn applyCliOverrides(config: *BatchConfig, args: BatchArgs) void {
     if (args.jsonl_decimals_explicit) config.jsonl_decimals = args.jsonl_decimals;
 }
 
-/// The checks `calc` makes for --use-bitmask, with the same messages, so that
+/// The checks `calc` makes for --bitmask, with the same messages, so that
 /// a bad combination is explained instead of failing later as a bare error name.
 fn validateBitmaskOptions(use_bitmask: bool, algorithm: Algorithm, n_points: u32, adaptive_sr: bool) error{ BitmaskRequiresSR, UnsupportedNPoints }!void {
     if (!use_bitmask) return;
     if (algorithm != .sr) {
-        std.debug.print("Error: --use-bitmask is only supported with the sr (shrake-rupley) algorithm\n", .{});
+        std.debug.print("Error: --bitmask is only supported with the sr (shrake-rupley) algorithm\n", .{});
         return error.BitmaskRequiresSR;
     }
     // --adaptive-sr takes its point counts from --coarse-points / --fine-points.
     if (!adaptive_sr and !bitmask_lut.isSupportedNPoints(n_points)) {
-        std.debug.print("Error: --use-bitmask requires --n-points to be 1..1024 (got {d})\n", .{n_points});
+        std.debug.print("Error: --bitmask requires --n-points to be 1..1024 (got {d})\n", .{n_points});
         return error.UnsupportedNPoints;
     }
 }
@@ -4120,8 +4165,12 @@ fn jsonlDecimalsNeedJsonl(args: BatchArgs) bool {
 }
 
 fn validateBitmaskCorrectionConfig(config: BatchConfig) !void {
-    if (config.bitmask_correction and !config.use_bitmask) {
-        std.debug.print("Error: --bitmask-correction requires --use-bitmask\n", .{});
+    if (config.bitmask_correction and (!config.use_bitmask or config.bitmask_filter)) {
+        std.debug.print("Error: --bitmask-correction requires --bitmask=table\n", .{});
+        return error.InvalidArgument;
+    }
+    if (config.adaptive_sr and config.bitmask_filter) {
+        std.debug.print("Error: --adaptive-sr requires --bitmask=table\n", .{});
         return error.InvalidArgument;
     }
     if (config.bitmask_correction and config.adaptive_sr) {
@@ -6512,6 +6561,7 @@ fn configFromArgs(args: BatchArgs) BatchConfig {
         .include_hetatm = args.include_hetatm,
         .residue_exclusion = .{ .water = !args.include_water, .names_csv = args.exclude_residues },
         .use_bitmask = args.use_bitmask,
+        .bitmask_filter = args.bitmask_filter,
         .bitmask_correction = args.bitmask_correction,
         .bitmask_correction_coeff = args.bitmask_correction_coeff,
         .adaptive_sr = args.adaptive_sr,
@@ -6651,8 +6701,8 @@ pub fn run(allocator: Allocator, io: std.Io, args: BatchArgs) !void {
         return error.InvalidArgument;
     }
 
-    if (args.adaptive_sr and !args.use_bitmask) {
-        std.debug.print("Error: --adaptive-sr requires --use-bitmask\n", .{});
+    if (args.adaptive_sr and (!args.use_bitmask or args.bitmask_filter)) {
+        std.debug.print("Error: --adaptive-sr requires --bitmask=table\n", .{});
         return error.InvalidArgument;
     }
     if (args.adaptive_sr) {
@@ -6669,8 +6719,8 @@ pub fn run(allocator: Allocator, io: std.Io, args: BatchArgs) !void {
             return error.InvalidArgument;
         }
     }
-    if (args.bitmask_correction and !args.use_bitmask) {
-        std.debug.print("Error: --bitmask-correction requires --use-bitmask\n", .{});
+    if (args.bitmask_correction and (!args.use_bitmask or args.bitmask_filter)) {
+        std.debug.print("Error: --bitmask-correction requires --bitmask=table\n", .{});
         return error.InvalidArgument;
     }
     if (args.bitmask_correction and args.adaptive_sr) {
@@ -8408,6 +8458,38 @@ test "CLI auth-chain overrides workflow job auth_chain false" {
     applyWorkflowJobOverrides(&config, args, job);
 
     try std.testing.expectEqual(true, config.use_auth_chain);
+}
+
+test "batch workflow bitmask mode applies unless the command line gives one" {
+    const filter = workflow_manifest.Calculation{ .bitmask = .filter };
+    const table = workflow_manifest.Calculation{ .bitmask = .table };
+
+    var config = BatchConfig{};
+    try applyWorkflowToBatchConfig(&config, .{}, filter, .{}, .{});
+    try std.testing.expectEqual(true, config.use_bitmask);
+    try std.testing.expectEqual(true, config.bitmask_filter);
+
+    config = BatchConfig{};
+    try applyWorkflowToBatchConfig(&config, .{}, table, .{}, .{});
+    try std.testing.expectEqual(true, config.use_bitmask);
+    try std.testing.expectEqual(false, config.bitmask_filter);
+
+    // The command line wins: the workflow leaves the mode alone and
+    // applyCliOverrides sets it
+    const alias_args = parseArgs(&.{ "zsasa", "batch", "--use-bitmask", "input_dir/" }, 2);
+    config = BatchConfig{};
+    try applyWorkflowToBatchConfig(&config, alias_args, filter, .{}, .{});
+    try std.testing.expectEqual(false, config.bitmask_filter);
+    applyCliOverrides(&config, alias_args);
+    try std.testing.expectEqual(true, config.use_bitmask);
+    try std.testing.expectEqual(false, config.bitmask_filter);
+
+    const filter_args = parseArgs(&.{ "zsasa", "batch", "--bitmask=filter", "input_dir/" }, 2);
+    config = BatchConfig{};
+    try applyWorkflowToBatchConfig(&config, filter_args, table, .{}, .{});
+    applyCliOverrides(&config, filter_args);
+    try std.testing.expectEqual(true, config.use_bitmask);
+    try std.testing.expectEqual(true, config.bitmask_filter);
 }
 
 test "workflow residue_map applies when CLI does not override format" {
@@ -11435,6 +11517,18 @@ test "BatchArgs boolean flags" {
         .{ &.{ "zsasa", "batch", "--include-hydrogens", "input_dir/" }, "include_hydrogens", true },
         .{ &.{ "zsasa", "batch", "--include-hetatm", "input_dir/" }, "include_hetatm", true },
         .{ &.{ "zsasa", "batch", "--use-bitmask", "input_dir/" }, "use_bitmask", true },
+        .{ &.{ "zsasa", "batch", "--use-bitmask", "input_dir/" }, "bitmask_filter", false },
+        .{ &.{ "zsasa", "batch", "--bitmask=table", "input_dir/" }, "use_bitmask", true },
+        .{ &.{ "zsasa", "batch", "--bitmask=table", "input_dir/" }, "bitmask_filter", false },
+        .{ &.{ "zsasa", "batch", "--bitmask=table", "input_dir/" }, "use_bitmask_explicit", true },
+        .{ &.{ "zsasa", "batch", "--bitmask", "table", "input_dir/" }, "use_bitmask", true },
+        .{ &.{ "zsasa", "batch", "--bitmask=filter", "input_dir/" }, "use_bitmask", true },
+        .{ &.{ "zsasa", "batch", "--bitmask=filter", "input_dir/" }, "bitmask_filter", true },
+        .{ &.{ "zsasa", "batch", "--bitmask=filter", "input_dir/" }, "use_bitmask_explicit", true },
+        .{ &.{ "zsasa", "batch", "--bitmask", "filter", "input_dir/" }, "bitmask_filter", true },
+        .{ &.{ "zsasa", "batch", "--bitmask=filter", "--bitmask=table", "input_dir/" }, "bitmask_filter", false },
+        .{ &.{ "zsasa", "batch", "--use-bitmask", "--bitmask=table", "input_dir/" }, "use_bitmask", true },
+        .{ &.{ "zsasa", "batch", "input_dir/" }, "bitmask_filter", false },
         .{ &.{ "zsasa", "batch", "--af-model-fast", "input_dir/" }, "af_model_fast", true },
         .{ &.{ "zsasa", "batch", "--format=jsonl", "--residue-map", "input_dir/" }, "residue_map", true },
         .{ &.{ "zsasa", "batch", "--format=jsonl", "--polar", "input_dir/" }, "polar", true },
@@ -11599,6 +11693,21 @@ test "BatchConfig bitmask correction requires bitmask" {
         error.InvalidArgument,
         validateBitmaskCorrectionConfig(.{ .bitmask_correction = true }),
     );
+}
+
+test "BatchConfig: the correction and adaptive SR do not go with the filter mode" {
+    var muted = test_support.muteStderr();
+    defer muted.restore();
+    try std.testing.expectError(
+        error.InvalidArgument,
+        validateBitmaskCorrectionConfig(.{ .use_bitmask = true, .bitmask_filter = true, .bitmask_correction = true }),
+    );
+    try std.testing.expectError(
+        error.InvalidArgument,
+        validateBitmaskCorrectionConfig(.{ .use_bitmask = true, .bitmask_filter = true, .adaptive_sr = true }),
+    );
+    try validateBitmaskCorrectionConfig(.{ .use_bitmask = true, .bitmask_filter = true });
+    try validateBitmaskCorrectionConfig(.{ .use_bitmask = true, .bitmask_correction = true });
 }
 
 test "BatchConfig bitmask correction rejects adaptive SR" {

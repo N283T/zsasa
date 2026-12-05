@@ -440,7 +440,7 @@ pub fn calculateSasaParallel(
     }
 
     // Build neighbor list for O(N) instead of O(N²) neighbor checking
-    var neighbor_list_data = try NeighborList.init(allocator, positions, input.r, config.probe_radius);
+    var neighbor_list_data = try NeighborList.initParallel(allocator, positions, input.r, config.probe_radius, actual_threads);
     defer neighbor_list_data.deinit();
 
     // Pre-compute (r[j] + probe_radius)² for each atom
@@ -856,7 +856,7 @@ pub fn ShrakeRupleyGen(comptime T: type) type {
             defer allocator.free(test_points_array);
 
             // Build neighbor list
-            var neighbor_list_data = try NList.init(allocator, positions, radii, config.probe_radius);
+            var neighbor_list_data = try NList.initParallel(allocator, positions, radii, config.probe_radius, actual_threads);
             defer neighbor_list_data.deinit();
 
             // Pre-compute (r[j] + probe_radius)² for each atom
