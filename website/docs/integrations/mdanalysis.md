@@ -71,6 +71,7 @@ def run(
     use_bitmask: bool = False,
     bitmask_correction: bool = False,
     bitmask_correction_coeff: float | None = None,
+    bitmask: Literal["table", "filter"] | None = None,
 ) -> SASAAnalysis
 ```
 
@@ -88,9 +89,10 @@ def run(
 | `n_threads` | `int` | `0` | Threads (0 = auto) |
 | `chunk_size` | `int \| None` | `None` | Frames per native batch (must be positive). `None` processes all selected frames in one batch; a smaller value lowers peak memory |
 | `store_atom_areas` | `bool` | `True` | Keep per-atom SASA in `results.atom_area`. With `False`, only the totals and per-residue sums are kept and `results.atom_area` is `None` |
-| `use_bitmask` | `bool` | `False` | Use [bitmask LUT optimization](../guide/algorithms.mdx#bitmask-lut-optimization) (SR only, n_points must be 1..1024) |
-| `bitmask_correction` | `bool` | `False` | Experimental exposed-fraction correction for bitmask quantization bias; requires `use_bitmask=True` |
+| `use_bitmask` | `bool` | `False` | Same as `bitmask="table"` (the older spelling); cannot be combined with `bitmask="filter"` |
+| `bitmask_correction` | `bool` | `False` | Experimental exposed-fraction correction for bitmask quantization bias; requires `bitmask="table"` |
 | `bitmask_correction_coeff` | `float \| None` | `None` | Override the experimental correction coefficient (`None` uses library default) |
+| `bitmask` | `"table"`, `"filter"` or `None` | `None` | Use the [bitmask lookup table](../guide/algorithms.mdx#bitmask-lut-optimization) (SR only, n_points must be 1..1024). `"table"`: the table decides every test point, fastest and approximate. `"filter"`: the areas of plain SR in less time |
 
 **Returns:** `self` for method chaining.
 
@@ -164,6 +166,7 @@ def compute_sasa(
     use_bitmask: bool = False,
     bitmask_correction: bool = False,
     bitmask_correction_coeff: float | None = None,
+    bitmask: Literal["table", "filter"] | None = None,
 ) -> NDArray[np.float32]
 ```
 

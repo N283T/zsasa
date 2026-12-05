@@ -1,6 +1,7 @@
-//! Exact Shrake-Rupley with a bitmask lookup table used as a conservative filter.
+//! Shrake-Rupley with a bitmask lookup table used as a conservative filter
+//! (`--bitmask=filter`): the areas of the plain kernel in `shrake_rupley.zig`.
 //!
-//! The plain bitmask mode snaps each neighbor direction to the center of an
+//! The table mode (`--bitmask=table`) snaps each neighbor direction to the center of an
 //! octahedral grid cell, which shifts every occlusion cap by up to several
 //! degrees and biases the total area. Here the table stores two masks per
 //! (direction cell, cosine bin):
@@ -11,7 +12,7 @@
 //!
 //! Points in `inner` are cleared with a bitwise operation. Points in
 //! `outer & ~inner` that are still visible are decided with the same distance
-//! test as the exact kernel. The lookup-table resolution therefore changes
+//! test as the plain kernel. The lookup-table resolution therefore changes
 //! only the speed, never the result.
 
 const std = @import("std");
@@ -303,7 +304,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
         /// Work counters for one or more atoms (used by the tests and the benchmark).
         pub const Stats = struct {
             lookups: u64 = 0,
-            exact_tests: u64 = 0,
+            distance_tests: u64 = 0,
         };
 
         /// What the rounding-error bound of `atomSasa` needs to know about the structure.
@@ -346,7 +347,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
             // answer. With D the distance to the neighbor, s its radius and M the
             // largest coordinate, rounding moves the cap threshold by at most
             //   eps * (2 * s * (M + r) + 5 * (r² + D² + s²)) / (r * D)
-            // (the first term is the placement of the test point by the exact
+            // (the first term is the placement of the test point by the plain
             // kernel, the second the evaluation of the threshold and of the
             // squared distance). A neighbor for which this exceeds the slack built
             // into the table has every visible point tested instead. This is the
@@ -455,7 +456,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
                     const w = item % max_words;
                     if (n_pairs + 64 > pair_cap) {
                         testPairs(pairs[0 .. n_pairs + 3], n_pairs, &visibility, chunk, positions, radii_with_probe_sq, atom_pos, r_i, lut.points);
-                        if (stats) |s| s.exact_tests += n_pairs;
+                        if (stats) |s| s.distance_tests += n_pairs;
                         n_pairs = 0;
                     }
                     var rest = visibility[w] & lut.masks[offsets[k] + words + w];
@@ -474,7 +475,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
                 }
                 if (n_pairs != 0) {
                     testPairs(pairs[0 .. n_pairs + 3], n_pairs, &visibility, chunk, positions, radii_with_probe_sq, atom_pos, r_i, lut.points);
-                    if (stats) |s| s.exact_tests += n_pairs;
+                    if (stats) |s| s.distance_tests += n_pairs;
                 }
             }
 
@@ -487,7 +488,7 @@ pub fn ShrakeRupleySandwichGen(comptime T: type) type {
         const pair_cap = 256;
 
         /// Clear from `visibility` the points that lie inside the neighbor sphere
-        /// they are paired with, with the arithmetic of the exact kernel. A pair is
+        /// they are paired with, with the arithmetic of the plain kernel. A pair is
         /// (index into `chunk`) << 16 | (test point index). `pairs` extends three
         /// entries past the `n` valid ones, as room for padding.
         inline fn testPairs(
@@ -735,15 +736,15 @@ const TestCloud = struct {
     }
 };
 
-/// Number of atoms whose area differs from the exact kernel's, sequential and parallel.
+/// Number of atoms whose area differs from the plain kernel's, sequential and parallel.
 fn countMismatches(comptime T: type, scenario: Scenario) !usize {
     const allocator = std.testing.allocator;
     const cloud = try TestCloud.init(allocator, scenario);
     defer cloud.deinit(allocator);
 
     const config = types.ConfigGen(T){ .n_points = scenario.n_points, .probe_radius = @floatCast(scenario.probe_radius) };
-    var exact = try shrake_rupley.ShrakeRupleyGen(T).calculateSasa(allocator, cloud.input(), config);
-    defer exact.deinit();
+    var plain = try shrake_rupley.ShrakeRupleyGen(T).calculateSasa(allocator, cloud.input(), config);
+    defer plain.deinit();
 
     const Sandwich = ShrakeRupleySandwichGen(T);
     var stats = Sandwich.Stats{};
@@ -753,49 +754,49 @@ fn countMismatches(comptime T: type, scenario: Scenario) !usize {
     defer par.deinit();
 
     var mismatches: usize = 0;
-    for (exact.atom_areas, seq.atom_areas, par.atom_areas) |e, s, p| {
+    for (plain.atom_areas, seq.atom_areas, par.atom_areas) |e, s, p| {
         if (e != s or e != p) mismatches += 1;
     }
     return mismatches;
 }
 
-fn expectSameAsExact(comptime T: type, scenario: Scenario) !void {
+fn expectSameAsPlain(comptime T: type, scenario: Scenario) !void {
     try std.testing.expectEqual(@as(usize, 0), try countMismatches(T, scenario));
 }
 
-test "sandwich bitmask matches the exact kernel for nearly coincident atoms" {
+test "sandwich bitmask matches the plain kernel for nearly coincident atoms" {
     // The cap threshold of a twin atom is ill-conditioned: its rounding error
     // grows as 1 / distance. Such neighbors must bypass the table.
     for ([_]f64{ 1e-2, 1e-4, 1e-5, 1e-6, 1e-7, 1e-9, 1e-11 }, 0..) |distance, seed| {
-        try expectSameAsExact(f32, .{ .pair_distance = distance, .seed = seed });
-        try expectSameAsExact(f64, .{ .pair_distance = distance, .seed = seed });
+        try expectSameAsPlain(f32, .{ .pair_distance = distance, .seed = seed });
+        try expectSameAsPlain(f64, .{ .pair_distance = distance, .seed = seed });
     }
 }
 
-test "sandwich bitmask matches the exact kernel at coordinates with coarse f32 spacing" {
+test "sandwich bitmask matches the plain kernel at coordinates with coarse f32 spacing" {
     for ([_]f64{ 1e4, 1e5, 1e6 }, 0..) |offset, seed| {
-        try expectSameAsExact(f32, .{ .offset = offset, .seed = seed });
-        try expectSameAsExact(f32, .{ .offset = offset, .seed = seed, .pair_distance = 1e-4 });
-        try expectSameAsExact(f64, .{ .offset = offset, .seed = seed });
+        try expectSameAsPlain(f32, .{ .offset = offset, .seed = seed });
+        try expectSameAsPlain(f32, .{ .offset = offset, .seed = seed, .pair_distance = 1e-4 });
+        try expectSameAsPlain(f64, .{ .offset = offset, .seed = seed });
     }
 }
 
-test "sandwich bitmask matches the exact kernel for unusual radii, probes and densities" {
+test "sandwich bitmask matches the plain kernel for unusual radii, probes and densities" {
     const odd_radii = [_]f64{ 0.05, 0.3, 1.5, 4.0, 8.0 };
     inline for (.{ f32, f64 }) |T| {
         for ([_]f64{ 1e-3, 0.1, 5.0, 10.0 }) |probe| {
-            try expectSameAsExact(T, .{ .probe_radius = probe });
+            try expectSameAsPlain(T, .{ .probe_radius = probe });
         }
-        try expectSameAsExact(T, .{ .radii = &odd_radii });
+        try expectSameAsPlain(T, .{ .radii = &odd_radii });
         // More neighbors than one chunk of the kernel holds.
-        try expectSameAsExact(T, .{ .density = 1.0, .n_atoms = 1500 });
+        try expectSameAsPlain(T, .{ .density = 1.0, .n_atoms = 1500 });
     }
 }
 
-test "sandwich bitmask gives the areas of the exact kernel" {
+test "sandwich bitmask gives the areas of the plain kernel" {
     for ([_]u32{ 1, 20, 64, 100, 128, 500, 1024 }, 0..) |n_points, seed| {
-        try expectSameAsExact(f64, .{ .n_points = n_points, .seed = seed });
-        try expectSameAsExact(f32, .{ .n_points = n_points, .seed = seed });
+        try expectSameAsPlain(f64, .{ .n_points = n_points, .seed = seed });
+        try expectSameAsPlain(f32, .{ .n_points = n_points, .seed = seed });
     }
 }
 
@@ -806,14 +807,14 @@ test "sandwich bitmask result does not depend on the table resolution" {
         .{ .dir_resolution = 48, .angle_bins = 256 },
     };
     for (resolutions) |options| {
-        try expectSameAsExact(f64, .{ .n_atoms = 300, .seed = 7, .options = options });
-        try expectSameAsExact(f32, .{ .n_atoms = 300, .seed = 7, .options = options });
+        try expectSameAsPlain(f64, .{ .n_atoms = 300, .seed = 7, .options = options });
+        try expectSameAsPlain(f32, .{ .n_atoms = 300, .seed = 7, .options = options });
     }
 }
 
-test "sandwich bitmask matches the exact kernel far from the origin" {
-    try expectSameAsExact(f64, .{ .n_atoms = 300, .seed = 11, .offset = 5000.0 });
-    try expectSameAsExact(f32, .{ .n_atoms = 300, .seed = 11, .offset = 5000.0 });
+test "sandwich bitmask matches the plain kernel far from the origin" {
+    try expectSameAsPlain(f64, .{ .n_atoms = 300, .seed = 11, .offset = 5000.0 });
+    try expectSameAsPlain(f32, .{ .n_atoms = 300, .seed = 11, .offset = 5000.0 });
 }
 
 test "sandwich table: cell radius bounds every direction of the cell" {

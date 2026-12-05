@@ -127,11 +127,12 @@ The three commands share most of their options but not all of them. The **Comman
 | `--n-points=N` | Test points per atom (SR only, 1-10000) | `100` | calc, batch, traj |
 | `--n-slices=N` | Slices per atom diameter (LR only, 1-1000) | `20` | calc, batch, traj |
 | `--lr-trig=MODE` | [Arc angles](../guide/algorithms.mdx#lee-richards-arc-angles) of LR: `exact` (`acos`/`atan2`) or `fast` (the polynomial approximation of zsasa 0.9.1 and earlier, totals a few tenths of a percent too high). Accepted and unused with `--algorithm=sr`, like `--n-slices` | `exact` | calc, batch, traj |
-| `--use-bitmask` | Use [bitmask LUT optimization](../guide/algorithms.mdx#bitmask-lut-optimization) (SR only, n_points 1-1024) | off | calc, batch, traj |
-| `--bitmask-lut-mode=MODE` | Bitmask LUT reuse mode: `single`, `per-frame`, or `cycle`; non-default modes require `--use-bitmask` | `single` | traj |
-| `--bitmask-correction` | Experimental exposed-fraction correction for bitmask quantization bias; requires `--use-bitmask` | off | calc, batch, traj |
+| `--bitmask=MODE` | Use the [bitmask lookup table](../guide/algorithms.mdx#bitmask-lut-optimization) (SR only, n_points 1-1024). `table`: the table decides every test point, fastest and approximate. `filter`: the table decides the test points it can decide without rounding and the distance test the rest, which gives [the results of plain SR](../guide/algorithms.mdx#table-and-filter-modes) in less time. A mode is required | off | calc, batch, traj |
+| `--use-bitmask` | Same as `--bitmask=table` (the older spelling) | off | calc, batch, traj |
+| `--bitmask-lut-mode=MODE` | Bitmask LUT reuse mode: `single`, `per-frame`, or `cycle`; non-default modes require `--bitmask=table` | `single` | traj |
+| `--bitmask-correction` | Experimental exposed-fraction correction for bitmask quantization bias; requires `--bitmask=table` | off | calc, batch, traj |
 | `--bitmask-correction-coeff=V` | Override the experimental correction coefficient | `0.020` | calc, batch, traj |
-| `--adaptive-sr` | Experimental two-stage bitmask SR; requires `--use-bitmask` and `--algorithm=sr` | off | batch |
+| `--adaptive-sr` | Experimental two-stage bitmask SR; requires `--bitmask=table` and `--algorithm=sr` | off | batch |
 | `--coarse-points=N` | Coarse adaptive SR test points (bitmask range 1-1024) | `64` | batch |
 | `--fine-points=N` | Fine adaptive SR test points; defaults to explicit `--n-points`, otherwise 256 | `256` | batch |
 | `--adaptive-low=X` | Accept coarse result when exposed fraction is ≤ X | `0.10` | batch |
@@ -445,8 +446,11 @@ Errors are written to standard error and the command exits with status 1. `<...>
 | `Error: Invalid lr-trig: <value>` | all | `--lr-trig` is not `exact` or `fast` |
 | `Error: Model number must be >= 1` | calc, traj | `--model` is 0 or negative |
 | `Error: Stride must be >= 1: <value>` | traj | `--stride=0` |
-| `Error: --use-bitmask requires --n-points to be 1..1024 (got <value>)` | calc | Bitmask mode supports 1 to 1024 test points. `batch` reports `Error: UnsupportedNPoints` and `traj` `Error: --use-bitmask requires --n-points=1..1024` |
-| `Error: --use-bitmask is only supported with the sr (shrake-rupley) algorithm` | calc | Bitmask mode with `--algorithm=lr`. `batch` reports `Error: BitmaskRequiresSR` and `traj` `Error: --use-bitmask requires --algorithm=sr` |
+| `Error: --bitmask needs a mode, --bitmask=table or --bitmask=filter (got '<value>')` | all | `--bitmask` without a mode (the next argument is then taken as the mode) or with an unknown one |
+| `Error: --use-bitmask means --bitmask=table and cannot be combined with --bitmask=filter` | all | Both spellings on one command line, asking for different modes |
+| `Error: --bitmask requires --n-points to be 1..1024 (got <value>)` | calc | Bitmask mode supports 1 to 1024 test points. `batch` reports `Error: UnsupportedNPoints` and `traj` `Error: --bitmask requires --n-points=1..1024` |
+| `Error: --bitmask is only supported with the sr (shrake-rupley) algorithm` | calc | Bitmask mode with `--algorithm=lr`. `batch` reports `Error: BitmaskRequiresSR` and `traj` `Error: --bitmask requires --algorithm=sr` |
+| `Error: --bitmask-correction requires --bitmask=table`, `Error: --bitmask-lut-mode requires --bitmask=table`, `Error: --adaptive-sr requires --bitmask=table` | calc, batch, traj | An option of the table mode without `--bitmask=table` (or `--use-bitmask`), or with `--bitmask=filter` |
 | `Error: --residue-map is only supported with --format=jsonl` | batch | `--residue-map` without JSONL output |
 | `Error: --mol=<value> out of range (SDF has <n> molecules, use 1-based index)` | calc | `--mol` index past the end of the SDF file |
 | `Error loading config file '<path>': custom classifier configs are TOML-only; ...` | calc | `--config` file without the `.toml` extension |

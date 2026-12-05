@@ -142,7 +142,7 @@ zsasa batch structures/ results.jsonl \
   --format=jsonl \
   --threads=40 \
   --precision=f32 \
-  --use-bitmask
+  --bitmask=table
 ```
 
 This can improve throughput on fast local SSDs, but the best value is machine- and dataset-dependent. Higher thread counts increase memory use and may stop helping once storage or CPU scheduling becomes saturated.
@@ -199,7 +199,7 @@ For large SR batch jobs that already use bitmask mode, `--adaptive-sr` runs a co
 
 ```bash
 zsasa batch structures/ results/ \
-  --use-bitmask \
+  --bitmask=table \
   --adaptive-sr \
   --coarse-points=64 \
   --fine-points=256 \
@@ -207,7 +207,7 @@ zsasa batch structures/ results/ \
   --adaptive-high=0.90
 ```
 
-Adaptive mode is currently available for `zsasa batch` only. It requires `--use-bitmask` and `--algorithm=sr`. The output schema is unchanged; compare against fixed fine-point bitmask runs when validating a new dataset.
+Adaptive mode is currently available for `zsasa batch` only. It requires `--bitmask=table` and `--algorithm=sr`. The output schema is unchanged; compare against fixed fine-point bitmask runs when validating a new dataset.
 
 ## Residue Maps in JSONL
 

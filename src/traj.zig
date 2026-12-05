@@ -123,7 +123,8 @@ pub const TrajArgs = struct {
     batch_size: u32 = 0, // Frames per batch for parallel processing (0 = auto)
     use_bitmask: bool = false, // Use bitmask LUT optimization for SR (n_points must be 1..1024)
     bitmask_lut_mode: BitmaskLutMode = .single,
-    bitmask_exact: bool = false, // Experimental: lookup table as a filter, exact SR result
+    bitmask_filter: bool = false, // --bitmask=filter: the table as a filter, the result of plain SR
+    bitmask_option: bitmask_lut.ModeOption = .{}, // --bitmask / --use-bitmask as given
     bitmask_correction: bool = false, // Experimental exposed-fraction correction for bitmask SR
     bitmask_correction_coeff: f64 = shrake_rupley_bitmask.default_bitmask_correction_coeff,
     quiet: bool = false,
@@ -191,8 +192,8 @@ fn checkStride(stride: u32) ArgError!void {
 }
 
 fn validateBitmaskLutMode(args: TrajArgs) !void {
-    if (args.bitmask_lut_mode != .single and !args.use_bitmask) {
-        std.debug.print("Error: --bitmask-lut-mode requires --use-bitmask\n", .{});
+    if (args.bitmask_lut_mode != .single and (!args.use_bitmask or args.bitmask_filter)) {
+        std.debug.print("Error: --bitmask-lut-mode requires --bitmask=table\n", .{});
         return error.InvalidArgument;
     }
 }
@@ -215,18 +216,18 @@ fn validateArgs(args: TrajArgs) !void {
         std.debug.print("Error: Output path is empty\n", .{});
         return error.InvalidArgument;
     }
-    if (args.bitmask_correction and !args.use_bitmask) {
-        std.debug.print("Error: --bitmask-correction requires --use-bitmask\n", .{});
+    if (args.bitmask_correction and (!args.use_bitmask or args.bitmask_filter)) {
+        std.debug.print("Error: --bitmask-correction requires --bitmask=table\n", .{});
         return error.InvalidArgument;
     }
     try validateBitmaskLutMode(args);
     if (args.use_bitmask) {
         if (args.algorithm != .sr) {
-            std.debug.print("Error: --use-bitmask requires --algorithm=sr\n", .{});
+            std.debug.print("Error: --bitmask requires --algorithm=sr\n", .{});
             return error.BitmaskRequiresSR;
         }
         if (!bitmask_lut.isSupportedNPoints(args.n_points)) {
-            std.debug.print("Error: --use-bitmask requires --n-points=1..1024\n", .{});
+            std.debug.print("Error: --bitmask requires --n-points=1..1024\n", .{});
             return error.UnsupportedNPoints;
         }
     }
@@ -396,11 +397,24 @@ fn parseArgsChecked(args: []const []const u8, start_idx: usize) ArgError!TrajArg
                     return error.InvalidArgument;
                 }
                 result.model_num = try parseModelNumber(args[i]);
-            } else if (std.mem.eql(u8, arg, "--bitmask-exact")) {
-                result.bitmask_exact = true;
+            } else if (std.mem.startsWith(u8, arg, "--bitmask=")) {
+                result.bitmask_option.setMode(arg["--bitmask=".len..]) catch return error.InvalidArgument;
                 result.use_bitmask = true;
+                result.bitmask_filter = result.bitmask_option.mode == .filter;
+            } else if (std.mem.eql(u8, arg, "--bitmask")) {
+                i += 1;
+                if (i >= args.len) {
+                    std.debug.print("Error: Missing value for --bitmask (table or filter)\n", .{});
+                    return error.InvalidArgument;
+                }
+                result.bitmask_option.setMode(args[i]) catch return error.InvalidArgument;
+                result.use_bitmask = true;
+                result.bitmask_filter = result.bitmask_option.mode == .filter;
             } else if (std.mem.eql(u8, arg, "--use-bitmask")) {
+                // The older spelling of --bitmask=table
+                result.bitmask_option.setUseBitmask() catch return error.InvalidArgument;
                 result.use_bitmask = true;
+                result.bitmask_filter = false;
             } else if (std.mem.startsWith(u8, arg, "--bitmask-lut-mode=")) {
                 result.bitmask_lut_mode = try parseBitmaskLutMode(arg["--bitmask-lut-mode=".len..]);
             } else if (std.mem.eql(u8, arg, "--bitmask-lut-mode")) {
@@ -576,15 +590,21 @@ pub fn printHelp(io: std.Io, program_name: []const u8) void {
         \\    --altloc=MODE      Topology alternate-location handling (PDB/mmCIF): auto,
         \\                       none, all, highest-occupancy, or a single ID like A
         \\                       (default: auto)
-        \\    --use-bitmask      Use bitmask LUT optimization for SR algorithm
-        \\                       (n-points must be 1..1024)
+        \\    --bitmask=MODE     Use a precomputed occlusion table for the sr algorithm
+        \\                       (n-points must be 1..1024):
+        \\                       table   the table decides every test point; fastest,
+        \\                               approximate
+        \\                       filter  the table decides the test points it can
+        \\                               decide without rounding and the distance
+        \\                               test the rest; same result as plain sr
+        \\    --use-bitmask      Same as --bitmask=table
         \\    --bitmask-lut-mode=MODE
         \\                       Trajectory bitmask LUT reuse mode:
         \\                       single (default), per-frame, cycle
-        \\                       Non-default modes require --use-bitmask
+        \\                       Non-default modes require --bitmask=table
         \\    --bitmask-correction
         \\                       Experimental correction for bitmask quantization bias
-        \\                       Requires --use-bitmask
+        \\                       Requires --bitmask=table
         \\    --bitmask-correction-coeff=V
         \\                       Override correction coefficient (default: 0.020)
         \\    --stride=N         Process every Nth frame, N >= 1 (default: 1)
@@ -670,12 +690,12 @@ const TrajLuts = struct {
         switch (args.bitmask_lut_mode) {
             .per_frame => return .{},
             .single => return switch (args.precision) {
-                .f64 => .{ .lut_f64 = if (args.bitmask_exact)
-                    try bitmask_lut.BitmaskLut.initExact(allocator, args.n_points, .{})
+                .f64 => .{ .lut_f64 = if (args.bitmask_filter)
+                    try bitmask_lut.BitmaskLut.initFilter(allocator, args.n_points, .{})
                 else
                     try bitmask_lut.BitmaskLut.init(allocator, args.n_points) },
-                .f32 => .{ .lut_f32 = if (args.bitmask_exact)
-                    try bitmask_lut.BitmaskLutGen(f32).initExact(allocator, args.n_points, .{})
+                .f32 => .{ .lut_f32 = if (args.bitmask_filter)
+                    try bitmask_lut.BitmaskLutGen(f32).initFilter(allocator, args.n_points, .{})
                 else
                     try bitmask_lut.BitmaskLutGen(f32).init(allocator, args.n_points) },
             },
@@ -1259,7 +1279,7 @@ pub fn run(allocator: Allocator, io: std.Io, args: TrajArgs) !void {
             if (args.algorithm == .sr) "Shrake-Rupley" else "Lee-Richards",
             n_threads,
             if (args.precision == .f32) "f32" else "f64",
-            if (args.use_bitmask) ", Bitmask: enabled" else "",
+            if (args.bitmask_filter) ", Bitmask: filter" else if (args.use_bitmask) ", Bitmask: table" else "",
         });
         if (args.use_bitmask) {
             const mode_name: []const u8 = switch (args.bitmask_lut_mode) {
@@ -1768,6 +1788,54 @@ test "TrajArgs --bitmask-lut-mode parses supported modes" {
     try std.testing.expectEqual(BitmaskLutMode.single, parseArgs(&single_args, 2).bitmask_lut_mode);
     try std.testing.expectEqual(BitmaskLutMode.per_frame, parseArgs(&per_frame_args, 2).bitmask_lut_mode);
     try std.testing.expectEqual(BitmaskLutMode.cycle, parseArgs(&cycle_args, 2).bitmask_lut_mode);
+}
+
+test "TrajArgs --bitmask=MODE and --use-bitmask" {
+    var muted = test_support.muteStderr();
+    defer muted.restore();
+
+    const table_args = [_][]const u8{ "zsasa", "traj", "--bitmask=table", "traj.xtc", "topology.pdb" };
+    const filter_args = [_][]const u8{ "zsasa", "traj", "--bitmask", "filter", "traj.xtc", "topology.pdb" };
+    const alias_args = [_][]const u8{ "zsasa", "traj", "--use-bitmask", "traj.xtc", "topology.pdb" };
+    const plain_args = [_][]const u8{ "zsasa", "traj", "traj.xtc", "topology.pdb" };
+    const table = try parseArgsChecked(&table_args, 2);
+    const filter = try parseArgsChecked(&filter_args, 2);
+    const alias = try parseArgsChecked(&alias_args, 2);
+    const plain = try parseArgsChecked(&plain_args, 2);
+    try std.testing.expectEqual(true, table.use_bitmask);
+    try std.testing.expectEqual(false, table.bitmask_filter);
+    try std.testing.expectEqual(true, filter.use_bitmask);
+    try std.testing.expectEqual(true, filter.bitmask_filter);
+    try std.testing.expectEqual(true, alias.use_bitmask);
+    try std.testing.expectEqual(false, alias.bitmask_filter);
+    try std.testing.expectEqual(false, plain.use_bitmask);
+    try std.testing.expectEqual(false, plain.bitmask_filter);
+
+    // A mode is required, and --use-bitmask is the table mode
+    const bare_args = [_][]const u8{ "zsasa", "traj", "--bitmask", "traj.xtc", "topology.pdb" };
+    const last_args = [_][]const u8{ "zsasa", "traj", "traj.xtc", "topology.pdb", "--bitmask" };
+    const unknown_args = [_][]const u8{ "zsasa", "traj", "--bitmask=exact", "traj.xtc", "topology.pdb" };
+    const both_args = [_][]const u8{ "zsasa", "traj", "--use-bitmask", "--bitmask=filter", "traj.xtc", "topology.pdb" };
+    const both_reversed_args = [_][]const u8{ "zsasa", "traj", "--bitmask=filter", "--use-bitmask", "traj.xtc", "topology.pdb" };
+    try std.testing.expectError(error.InvalidArgument, parseArgsChecked(&bare_args, 2));
+    try std.testing.expectError(error.InvalidArgument, parseArgsChecked(&last_args, 2));
+    try std.testing.expectError(error.InvalidArgument, parseArgsChecked(&unknown_args, 2));
+    try std.testing.expectError(error.InvalidArgument, parseArgsChecked(&both_args, 2));
+    try std.testing.expectError(error.InvalidArgument, parseArgsChecked(&both_reversed_args, 2));
+}
+
+test "TrajArgs: the filter mode takes no correction and no LUT reuse mode" {
+    var muted = test_support.muteStderr();
+    defer muted.restore();
+    try std.testing.expectError(
+        error.InvalidArgument,
+        validateArgs(.{ .use_bitmask = true, .bitmask_filter = true, .bitmask_correction = true, .output_path = "out.csv" }),
+    );
+    try std.testing.expectError(
+        error.InvalidArgument,
+        validateArgs(.{ .use_bitmask = true, .bitmask_filter = true, .bitmask_lut_mode = .cycle, .output_path = "out.csv" }),
+    );
+    try validateArgs(.{ .use_bitmask = true, .bitmask_filter = true, .output_path = "out.csv" });
 }
 
 test "TrajArgs non-default bitmask LUT mode requires bitmask" {

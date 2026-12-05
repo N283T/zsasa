@@ -6,7 +6,7 @@ neighbor sphere. With `d` the unit direction to the neighbor this is the cap
 condition `c < ⟪p, d⟫` (`buried_iff_cap`). The lookup table knows `d` only up to
 the cell it falls in (center `m`, angular radius `ρ`) and `c` only up to its bin
 `[lo, hi)`. `inner_sound` and `outer_sound` show that the two masks built from
-`m`, `ρ`, `lo` and `hi` bracket the exact answer for every such `d` and `c`.
+`m`, `ρ`, `lo` and `hi` bracket the true answer for every such `d` and `c`.
 
 Checked with Lean 4.36.0 and Mathlib.
 -/
@@ -16,7 +16,7 @@ open InnerProductGeometry
 
 variable {V : Type*} [NormedAddCommGroup V] [InnerProductSpace ℝ V]
 
-/-- The distance test of the exact kernel is a cap condition on the unit sphere. -/
+/-- The distance test of the plain kernel is a cap condition on the unit sphere. -/
 theorem buried_iff_cap {p d : V} (hp : ‖p‖ = 1) (hd : ‖d‖ = 1) {r D s : ℝ}
     (hr : 0 < r) (hD : 0 < D) :
     ‖r • p - D • d‖ ^ 2 < s ^ 2 ↔ (r ^ 2 + D ^ 2 - s ^ 2) / (2 * r * D) < inner ℝ p d := by

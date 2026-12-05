@@ -82,9 +82,8 @@ pub const CalcArgs = struct {
     polar: bool = false, // Show polar/nonpolar SASA summary
     use_bitmask: bool = false, // Use bitmask LUT optimization for SR (n_points must be 1..1024)
     bitmask_correction: bool = false, // Experimental exposed-fraction correction for bitmask SR
-    bitmask_exact: bool = false, // Experimental: lookup table as a filter, exact SR result
-    bitmask_exact_res: ?u32 = null,
-    bitmask_exact_bins: ?u32 = null,
+    bitmask_filter: bool = false, // --bitmask=filter: the table as a filter, the result of plain SR
+    bitmask_option: bitmask_lut.ModeOption = .{}, // --bitmask / --use-bitmask as given
     bitmask_correction_coeff: f64 = shrake_rupley_bitmask.default_bitmask_correction_coeff,
     ccd_path: ?[]const u8 = null, // External CCD dictionary file (.zsdc or .cif[.gz|.zst])
     sdf_paths: SdfPathList = .{}, // --sdf=PATH (up to 16)
@@ -123,6 +122,13 @@ pub const CalcArgs = struct {
     quiet_explicit: bool = false,
     validate_explicit: bool = false,
     timing_explicit: bool = false,
+
+    /// Take the mode over from `bitmask_option` after --bitmask or --use-bitmask.
+    fn applyBitmaskOption(self: *CalcArgs) void {
+        self.use_bitmask = true;
+        self.bitmask_filter = self.bitmask_option.mode == .filter;
+        self.use_bitmask_explicit = true;
+    }
 };
 
 // =============================================================================
@@ -616,19 +622,23 @@ pub fn parseArgs(args: []const []const u8, start_idx: usize) CalcArgs {
             result.mol_selector = args[i];
             result.mol_explicit = true;
         }
-        // --use-bitmask (bitmask LUT optimization for SR, n-points must be 1..1024)
-        else if (std.mem.eql(u8, arg, "--use-bitmask")) {
-            result.use_bitmask = true;
-            result.use_bitmask_explicit = true;
+        // --bitmask=MODE or --bitmask MODE (lookup table for SR, n-points must be 1..1024)
+        else if (std.mem.startsWith(u8, arg, "--bitmask=")) {
+            result.bitmask_option.setMode(arg["--bitmask=".len..]) catch std.process.exit(1);
+            result.applyBitmaskOption();
+        } else if (std.mem.eql(u8, arg, "--bitmask")) {
+            i += 1;
+            if (i >= args.len) {
+                std.debug.print("Error: Missing value for --bitmask (table or filter)\n", .{});
+                std.process.exit(1);
+            }
+            result.bitmask_option.setMode(args[i]) catch std.process.exit(1);
+            result.applyBitmaskOption();
         }
-        // --bitmask-exact[=RES,BINS] (experimental)
-        else if (std.mem.eql(u8, arg, "--bitmask-exact")) {
-            result.bitmask_exact = true;
-        } else if (std.mem.startsWith(u8, arg, "--bitmask-exact=")) {
-            result.bitmask_exact = true;
-            var it = std.mem.splitScalar(u8, arg["--bitmask-exact=".len..], ',');
-            result.bitmask_exact_res = std.fmt.parseInt(u32, it.next() orelse "", 10) catch 0;
-            result.bitmask_exact_bins = std.fmt.parseInt(u32, it.next() orelse "", 10) catch 0;
+        // --use-bitmask (the older spelling of --bitmask=table)
+        else if (std.mem.eql(u8, arg, "--use-bitmask")) {
+            result.bitmask_option.setUseBitmask() catch std.process.exit(1);
+            result.applyBitmaskOption();
         }
         // --bitmask-correction
         else if (std.mem.eql(u8, arg, "--bitmask-correction")) {
@@ -799,6 +809,10 @@ fn applyWorkflowCalculationToCalcArgs(args: *CalcArgs, calculation: workflow_man
     }
     if (!args.use_bitmask_explicit) {
         if (calculation.use_bitmask) |use_bitmask| args.use_bitmask = use_bitmask;
+        if (calculation.bitmask) |mode| {
+            args.use_bitmask = true;
+            args.bitmask_filter = mode == .filter;
+        }
     }
     if (!args.timing_explicit) {
         if (calculation.timing) |timing| args.show_timing = timing;
@@ -952,11 +966,17 @@ pub fn printHelp(io: std.Io, program_name: []const u8) void {
         \\    --precision=PREC   Floating-point precision: f32, f64 (default: f64)
         \\                       f32 is faster but less accurate
         \\    -o, --output=FILE  Output file (alternative to positional argument)
-        \\    --use-bitmask      Use bitmask LUT optimization for SR algorithm
-        \\                       Faster but approximate; n-points must be 1..1024
+        \\    --bitmask=MODE     Use a precomputed occlusion table for the sr algorithm
+        \\                       (n-points must be 1..1024):
+        \\                       table   the table decides every test point; fastest,
+        \\                               approximate
+        \\                       filter  the table decides the test points it can
+        \\                               decide without rounding and the distance
+        \\                               test the rest; same result as plain sr
+        \\    --use-bitmask      Same as --bitmask=table
         \\    --bitmask-correction
         \\                       Experimental correction for bitmask quantization bias
-        \\                       Requires --use-bitmask
+        \\                       Requires --bitmask=table
         \\    --bitmask-correction-coeff=V
         \\                       Override correction coefficient (default: 0.020)
         \\    --validate         Validate input only, do not calculate SASA
@@ -1738,19 +1758,19 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, args: CalcArgs) !void {
         return;
     }
 
-    // Validate --use-bitmask constraints
+    // Validate --bitmask constraints
     if (effective_args.use_bitmask) {
         if (effective_args.algorithm != .sr) {
-            std.debug.print("Error: --use-bitmask is only supported with the sr (shrake-rupley) algorithm\n", .{});
+            std.debug.print("Error: --bitmask is only supported with the sr (shrake-rupley) algorithm\n", .{});
             std.process.exit(1);
         }
         if (!bitmask_lut.isSupportedNPoints(effective_args.n_points)) {
-            std.debug.print("Error: --use-bitmask requires --n-points to be 1..1024 (got {d})\n", .{effective_args.n_points});
+            std.debug.print("Error: --bitmask requires --n-points to be 1..1024 (got {d})\n", .{effective_args.n_points});
             std.process.exit(1);
         }
     }
-    if (effective_args.bitmask_correction and !effective_args.use_bitmask) {
-        std.debug.print("Error: --bitmask-correction requires --use-bitmask\n", .{});
+    if (effective_args.bitmask_correction and (!effective_args.use_bitmask or effective_args.bitmask_filter)) {
+        std.debug.print("Error: --bitmask-correction requires --bitmask=table\n", .{});
         std.process.exit(1);
     }
 
@@ -1892,11 +1912,8 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, args: CalcArgs) !void {
                     .n_points = effective_args.n_points,
                     .probe_radius = effective_args.probe_radius,
                 };
-                break :blk if (effective_args.bitmask_exact)
-                    shrake_rupley_sandwich.ShrakeRupleySandwichGen(f64).calculateSasa(allocator, input, config, effective_args.n_threads, .{
-                        .dir_resolution = effective_args.bitmask_exact_res,
-                        .angle_bins = effective_args.bitmask_exact_bins,
-                    }, null) catch |err| {
+                break :blk if (effective_args.bitmask_filter)
+                    shrake_rupley_sandwich.ShrakeRupleySandwichGen(f64).calculateSasa(allocator, input, config, effective_args.n_threads, .{}, null) catch |err| {
                         std.debug.print("Error calculating SASA: {s}\n", .{@errorName(err)});
                         std.process.exit(1);
                     }
@@ -1954,11 +1971,8 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, args: CalcArgs) !void {
                         .n_points = effective_args.n_points,
                         .probe_radius = @floatCast(effective_args.probe_radius),
                     };
-                    break :inner if (effective_args.bitmask_exact)
-                        shrake_rupley_sandwich.ShrakeRupleySandwichGen(f32).calculateSasa(allocator, input, config, effective_args.n_threads, .{
-                            .dir_resolution = effective_args.bitmask_exact_res,
-                            .angle_bins = effective_args.bitmask_exact_bins,
-                        }, null) catch |err| {
+                    break :inner if (effective_args.bitmask_filter)
+                        shrake_rupley_sandwich.ShrakeRupleySandwichGen(f32).calculateSasa(allocator, input, config, effective_args.n_threads, .{}, null) catch |err| {
                             std.debug.print("Error calculating SASA: {s}\n", .{@errorName(err)});
                             std.process.exit(1);
                         }
@@ -2179,6 +2193,19 @@ test "CalcArgs boolean flags" {
         .{ &.{ "zsasa", "calc", "--help" }, "show_help", true },
         .{ &.{ "zsasa", "calc", "-h" }, "show_help", true },
         .{ &.{ "zsasa", "calc", "--use-bitmask", "input.json" }, "use_bitmask", true },
+        .{ &.{ "zsasa", "calc", "--use-bitmask", "input.json" }, "bitmask_filter", false },
+        .{ &.{ "zsasa", "calc", "--use-bitmask", "input.json" }, "use_bitmask_explicit", true },
+        .{ &.{ "zsasa", "calc", "--bitmask=table", "input.json" }, "use_bitmask", true },
+        .{ &.{ "zsasa", "calc", "--bitmask=table", "input.json" }, "bitmask_filter", false },
+        .{ &.{ "zsasa", "calc", "--bitmask", "table", "input.json" }, "use_bitmask", true },
+        .{ &.{ "zsasa", "calc", "--bitmask=filter", "input.json" }, "use_bitmask", true },
+        .{ &.{ "zsasa", "calc", "--bitmask=filter", "input.json" }, "bitmask_filter", true },
+        .{ &.{ "zsasa", "calc", "--bitmask=filter", "input.json" }, "use_bitmask_explicit", true },
+        .{ &.{ "zsasa", "calc", "--bitmask", "filter", "input.json" }, "bitmask_filter", true },
+        .{ &.{ "zsasa", "calc", "--bitmask=filter", "--bitmask=table", "input.json" }, "bitmask_filter", false },
+        .{ &.{ "zsasa", "calc", "--use-bitmask", "--bitmask=table", "input.json" }, "use_bitmask", true },
+        .{ &.{ "zsasa", "calc", "input.json" }, "use_bitmask", false },
+        .{ &.{ "zsasa", "calc", "input.json" }, "bitmask_filter", false },
         .{ &.{ "zsasa", "calc", "--use-bitmask", "--bitmask-correction", "input.json" }, "use_bitmask", true },
         .{ &.{ "zsasa", "calc", "--use-bitmask", "--bitmask-correction", "input.json" }, "bitmask_correction", true },
         .{ &.{ "zsasa", "calc", "--timing", "input.json" }, "show_timing", true },
@@ -3107,6 +3134,31 @@ test "per-chain summaries prefer full chain IDs over truncated prefixes" {
     try std.testing.expectEqualStrings("ABCD2", summaries[1].label());
     try std.testing.expectEqual(@as(f64, 20.0), summaries[1].area);
     try std.testing.expectEqual(@as(usize, 1), summaries[1].atom_count);
+}
+
+test "calc workflow bitmask mode applies unless the command line gives one" {
+    const filter = workflow_manifest.Calculation{ .bitmask = .filter };
+    const table = workflow_manifest.Calculation{ .bitmask = .table };
+
+    var args = CalcArgs{};
+    try applyWorkflowCalculationToCalcArgs(&args, filter);
+    try std.testing.expectEqual(true, args.use_bitmask);
+    try std.testing.expectEqual(true, args.bitmask_filter);
+
+    args = CalcArgs{};
+    try applyWorkflowCalculationToCalcArgs(&args, table);
+    try std.testing.expectEqual(true, args.use_bitmask);
+    try std.testing.expectEqual(false, args.bitmask_filter);
+
+    // --bitmask=table and --use-bitmask on the command line win over the workflow
+    args = parseArgs(&.{ "zsasa", "calc", "--bitmask=table", "input.json" }, 2);
+    try applyWorkflowCalculationToCalcArgs(&args, filter);
+    try std.testing.expectEqual(true, args.use_bitmask);
+    try std.testing.expectEqual(false, args.bitmask_filter);
+
+    args = parseArgs(&.{ "zsasa", "calc", "--bitmask=filter", "input.json" }, 2);
+    try applyWorkflowCalculationToCalcArgs(&args, table);
+    try std.testing.expectEqual(true, args.bitmask_filter);
 }
 
 test "calc workflow applies fields when CLI did not override" {

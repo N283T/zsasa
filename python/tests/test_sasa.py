@@ -1023,3 +1023,134 @@ class TestBitmask:
         )
         assert result.atom_areas.shape == (1, 2)
         assert result.atom_areas.sum() > 0
+
+
+def _overlapping_cloud(n_atoms: int = 400, seed: int = 5) -> tuple[np.ndarray, np.ndarray]:
+    """Atoms packed densely enough that most of them are partly buried."""
+    rng = np.random.default_rng(seed)
+    coords = (rng.random((n_atoms, 3)) * 22.0).astype(np.float32)
+    radii = (1.2 + rng.random(n_atoms) * 0.8).astype(np.float32)
+    return coords, radii
+
+
+class TestBitmaskMode:
+    """bitmask="table" | "filter", and use_bitmask=True as the older spelling of "table"."""
+
+    @pytest.mark.parametrize("n_points", [1, 100, 128, 1024])
+    @pytest.mark.parametrize("n_threads", [1, 4])
+    def test_filter_gives_the_areas_of_plain_sr(self, n_points, n_threads):
+        coords, radii = _overlapping_cloud()
+        coords = coords.astype(np.float64)
+        radii = radii.astype(np.float64)
+
+        plain = calculate_sasa(coords, radii, n_points=n_points, n_threads=n_threads)
+        filtered = calculate_sasa(
+            coords, radii, n_points=n_points, n_threads=n_threads, bitmask="filter"
+        )
+
+        np.testing.assert_array_equal(filtered.atom_areas, plain.atom_areas)
+        assert filtered.total_area == pytest.approx(plain.total_area, rel=1e-12)
+
+    def test_table_is_use_bitmask_and_is_not_plain_sr(self):
+        coords, radii = _overlapping_cloud()
+        coords = coords.astype(np.float64)
+        radii = radii.astype(np.float64)
+
+        plain = calculate_sasa(coords, radii, n_points=128)
+        table = calculate_sasa(coords, radii, n_points=128, bitmask="table")
+        older = calculate_sasa(coords, radii, n_points=128, use_bitmask=True)
+        both = calculate_sasa(coords, radii, n_points=128, use_bitmask=True, bitmask="table")
+
+        np.testing.assert_array_equal(table.atom_areas, older.atom_areas)
+        np.testing.assert_array_equal(table.atom_areas, both.atom_areas)
+        # Otherwise the filter test above would compare the table mode with itself
+        assert not np.array_equal(table.atom_areas, plain.atom_areas)
+
+    @pytest.mark.parametrize("precision", ["f64", "f32"])
+    @pytest.mark.parametrize("n_threads", [1, 3])
+    def test_batch_filter_gives_the_areas_of_plain_sr(self, precision, n_threads):
+        frames = [_overlapping_cloud(seed=seed)[0] for seed in (20, 21, 22)]
+        coords = np.stack(frames, axis=0)
+        radii = _overlapping_cloud(seed=20)[1]
+
+        plain = calculate_sasa_batch(
+            coords, radii, n_points=128, n_threads=n_threads, precision=precision
+        )
+        filtered = calculate_sasa_batch(
+            coords,
+            radii,
+            n_points=128,
+            n_threads=n_threads,
+            precision=precision,
+            bitmask="filter",
+        )
+        table = calculate_sasa_batch(
+            coords, radii, n_points=128, n_threads=n_threads, precision=precision, bitmask="table"
+        )
+        older = calculate_sasa_batch(
+            coords, radii, n_points=128, n_threads=n_threads, precision=precision, use_bitmask=True
+        )
+
+        np.testing.assert_array_equal(filtered.atom_areas, plain.atom_areas)
+        np.testing.assert_array_equal(table.atom_areas, older.atom_areas)
+        assert not np.array_equal(table.atom_areas, plain.atom_areas)
+
+    def test_unknown_mode(self):
+        coords = np.array([[0.0, 0.0, 0.0]])
+        radii = np.array([1.5])
+
+        for value in ("exact", "Table", "", True):
+            with pytest.raises(ValueError, match="bitmask must be 'table', 'filter' or None"):
+                calculate_sasa(coords, radii, bitmask=value)
+            with pytest.raises(ValueError, match="bitmask must be 'table', 'filter' or None"):
+                calculate_sasa_batch(coords[np.newaxis], radii, bitmask=value)
+
+    def test_use_bitmask_does_not_go_with_filter(self):
+        coords = np.array([[0.0, 0.0, 0.0]])
+        radii = np.array([1.5])
+
+        with pytest.raises(ValueError, match="cannot be combined with bitmask='filter'"):
+            calculate_sasa(coords, radii, use_bitmask=True, bitmask="filter")
+        with pytest.raises(ValueError, match="cannot be combined with bitmask='filter'"):
+            calculate_sasa_batch(coords[np.newaxis], radii, use_bitmask=True, bitmask="filter")
+
+    def test_correction_needs_the_table_mode(self):
+        coords = np.array([[0.0, 0.0, 0.0], [2.5, 0.0, 0.0]])
+        radii = np.array([1.5, 1.5])
+
+        with pytest.raises(ValueError, match="bitmask_correction=True requires"):
+            calculate_sasa(coords, radii, bitmask="filter", bitmask_correction=True)
+        with pytest.raises(ValueError, match="bitmask_correction=True requires"):
+            calculate_sasa_batch(
+                coords[np.newaxis], radii, bitmask="filter", bitmask_correction=True
+            )
+
+        raw = calculate_sasa(coords, radii, n_points=128, bitmask="table")
+        corrected = calculate_sasa(
+            coords,
+            radii,
+            n_points=128,
+            bitmask="table",
+            bitmask_correction=True,
+            bitmask_correction_coeff=0.2,
+        )
+        assert corrected.total_area > raw.total_area
+
+    def test_filter_is_for_sr(self):
+        coords = np.array([[0.0, 0.0, 0.0]])
+        radii = np.array([1.5])
+
+        with pytest.raises(ValueError, match="bitmask='filter' only supports algorithm='sr'"):
+            calculate_sasa(coords, radii, algorithm="lr", bitmask="filter")
+        with pytest.raises(ValueError, match="bitmask='filter' only supports algorithm='sr'"):
+            calculate_sasa_batch(coords[np.newaxis], radii, algorithm="lr", bitmask="filter")
+
+    def test_filter_with_too_many_points_falls_back_to_plain_sr(self):
+        coords, radii = _overlapping_cloud(n_atoms=60)
+        coords = coords.astype(np.float64)
+        radii = radii.astype(np.float64)
+
+        plain = calculate_sasa(coords, radii, n_points=2000)
+        with pytest.warns(UserWarning, match="bitmask='filter' requires n_points in 1..1024"):
+            filtered = calculate_sasa(coords, radii, n_points=2000, bitmask="filter")
+        np.testing.assert_array_equal(filtered.atom_areas, plain.atom_areas)

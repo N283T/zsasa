@@ -1,10 +1,10 @@
 #!/bin/sh
-# Exploratory timing of the experimental exact bitmask mode (--bitmask-exact)
-# against the exact and the plain bitmask modes of the same binary, with the
+# Exploratory timing of the bitmask filter mode (--bitmask=filter) against
+# plain SR and the bitmask table mode of the same binary, with the
 # hyperfine settings of the zsasa-benchmarks manifests. Not the release-pinned
 # harness: figures from here are for development, not for the manuscript.
 #
-# usage: sandwich_bench.sh <zsasa> <out_dir> [suite ...]
+# usage: bitmask_modes_bench.sh <zsasa> <out_dir> [suite ...]
 #   suites: ecoli human single traj (default: all)
 set -eu
 
@@ -21,9 +21,9 @@ MD=${MD:-$HOME/freesasa-zig/benchmarks/md_data}
 
 mode_flag() {
   case $1 in
-    exact) echo "" ;;
-    bitmask) echo "--use-bitmask" ;;
-    sandwich) echo "--bitmask-exact" ;;
+    sr) echo "" ;;
+    table) echo "--bitmask=table" ;;
+    filter) echo "--bitmask=filter" ;;
   esac
 }
 
@@ -40,14 +40,14 @@ for suite in $suites; do
   case $suite in
     ecoli)
       for threads in 1 4 8 10; do
-        for mode in exact bitmask sandwich; do
+        for mode in sr table filter; do
           bench "ecoli-f32-$mode-t$threads" 3 \
             "$bin batch --quiet --threads=$threads --n-points=128 --precision=f32 --format=jsonl -o $out/ecoli.jsonl $(mode_flag $mode) $ECOLI"
         done
       done
       ;;
     human)
-      for mode in exact bitmask sandwich; do
+      for mode in sr table filter; do
         bench "human-f32-$mode-t10" 3 \
           "$bin batch --quiet --threads=10 --n-points=128 --precision=f32 --format=jsonl -o $out/human.jsonl $(mode_flag $mode) $HUMAN"
       done
@@ -56,7 +56,7 @@ for suite in $suites; do
       for file in "$SINGLE"/*.cif; do
         id=$(basename "$file" .cif)
         for threads in 1 10; do
-          for mode in exact bitmask sandwich; do
+          for mode in sr table filter; do
             bench "single-$id-f32-$mode-t$threads" 1 \
               "$bin calc --threads=$threads --n-points=100 --precision=f32 $(mode_flag $mode) $file $out/single.json"
           done
@@ -70,7 +70,7 @@ for suite in $suites; do
         xtc=$MD/${system%%:*}
         top=$MD/${system##*:}
         id=$(basename "$top" .pdb)
-        for mode in exact bitmask sandwich; do
+        for mode in sr table filter; do
           bench "traj-$id-f32-$mode-t10" 1 \
             "$bin traj $xtc $top --classifier=naccess --include-hydrogens --threads=10 --n-points=128 --precision=f32 -q -o $out/traj.csv $(mode_flag $mode)"
         done

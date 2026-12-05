@@ -114,6 +114,7 @@ def compute_sasa(
     use_bitmask: bool = False,
     bitmask_correction: bool = False,
     bitmask_correction_coeff: float | None = None,
+    bitmask: Literal["table", "filter"] | None = None,
 ) -> NDArray[np.float32]:
     """Compute SASA for MDTraj trajectory using zsasa.
 
@@ -134,12 +135,17 @@ def compute_sasa(
               - "residue": Return per-residue SASA, shape (n_frames, n_residues).
               - "total": Return total SASA per frame, shape (n_frames,).
               Default: "atom".
-        use_bitmask: Use bitmask LUT optimization for SR algorithm.
-            Supports n_points 1..1024. Default: False.
+        use_bitmask: Same as ``bitmask="table"``. Default: False.
         bitmask_correction: Apply experimental bitmask exposed-fraction
-            correction. Requires use_bitmask=True. Default: False.
+            correction. Requires ``bitmask="table"``. Default: False.
         bitmask_correction_coeff: Optional non-negative correction coefficient.
             None uses the library default.
+        bitmask: Use a precomputed occlusion table for the SR algorithm.
+            "table": the table decides every test point (fastest,
+            approximate). "filter": the table decides the test points it can
+            decide without rounding and the distance test decides the rest,
+            which gives the same areas as without the table in less time.
+            Supports n_points 1..1024. Default: None (no table).
 
     Returns:
         SASA values in nm² (matching MDTraj's output units).
@@ -188,6 +194,7 @@ def compute_sasa(
             use_bitmask=use_bitmask,
             bitmask_correction=bitmask_correction,
             bitmask_correction_coeff=bitmask_correction_coeff,
+            bitmask=bitmask,
         )
     elif algorithm == "lr":
         result = calculate_sasa_batch(
@@ -200,6 +207,7 @@ def compute_sasa(
             use_bitmask=use_bitmask,
             bitmask_correction=bitmask_correction,
             bitmask_correction_coeff=bitmask_correction_coeff,
+            bitmask=bitmask,
         )
     else:
         msg = f"Unknown algorithm: {algorithm}. Use 'sr' or 'lr'."
