@@ -1,0 +1,38 @@
+{
+  "title": "zsasa",
+  "description": "<p>High-performance Solvent Accessible Surface Area (SASA) calculator in Zig with Python bindings.</p><p>Documentation: <a href=\"https://n283t.github.io/zsasa/\">https://n283t.github.io/zsasa/</a></p>",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "MIT",
+  "creators": [
+    {
+      "name": "Nagae, Tsubasa",
+      "affiliation": "Artificial Intelligence Research Center (AIRC), National Institute of Advanced Industrial Science and Technology (AIST); Graduate School of Medical Life Science, Yokohama City University",
+      "orcid": "0009-0003-2202-8741"
+    }
+  ],
+  "keywords": [
+    "sasa",
+    "solvent-accessible-surface-area",
+    "bioinformatics",
+    "structural-biology",
+    "zig",
+    "python",
+    "simd",
+    "molecular-dynamics"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "10.64898/2026.06.29.733683",
+      "scheme": "doi",
+      "relation": "isDescribedBy",
+      "resource_type": "publication-preprint"
+    },
+    {
+      "identifier": "https://n283t.github.io/zsasa/",
+      "scheme": "url",
+      "relation": "isDocumentedBy",
+      "resource_type": "publication-softwaredocumentation"
+    }
+  ]
+}
