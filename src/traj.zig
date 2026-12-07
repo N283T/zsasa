@@ -123,6 +123,8 @@ pub const TrajArgs = struct {
     batch_size: u32 = 0, // Frames per batch for parallel processing (0 = auto)
     use_bitmask: bool = false, // Use bitmask LUT optimization for SR (n_points must be 1..1024)
     bitmask_lut_mode: BitmaskLutMode = .single,
+    bitmask_filter: bool = false, // --bitmask=filter: the table as a filter, the result of plain SR
+    bitmask_option: bitmask_lut.ModeOption = .{}, // --bitmask / --use-bitmask as given
     bitmask_correction: bool = false, // Experimental exposed-fraction correction for bitmask SR
     bitmask_correction_coeff: f64 = shrake_rupley_bitmask.default_bitmask_correction_coeff,
     quiet: bool = false,
@@ -190,8 +192,8 @@ fn checkStride(stride: u32) ArgError!void {
 }
 
 fn validateBitmaskLutMode(args: TrajArgs) !void {
-    if (args.bitmask_lut_mode != .single and !args.use_bitmask) {
-        std.debug.print("Error: --bitmask-lut-mode requires --use-bitmask\n", .{});
+    if (args.bitmask_lut_mode != .single and (!args.use_bitmask or args.bitmask_filter)) {
+        std.debug.print("Error: --bitmask-lut-mode requires --bitmask=table\n", .{});
         return error.InvalidArgument;
     }
 }
@@ -214,18 +216,18 @@ fn validateArgs(args: TrajArgs) !void {
         std.debug.print("Error: Output path is empty\n", .{});
         return error.InvalidArgument;
     }
-    if (args.bitmask_correction and !args.use_bitmask) {
-        std.debug.print("Error: --bitmask-correction requires --use-bitmask\n", .{});
+    if (args.bitmask_correction and (!args.use_bitmask or args.bitmask_filter)) {
+        std.debug.print("Error: --bitmask-correction requires --bitmask=table\n", .{});
         return error.InvalidArgument;
     }
     try validateBitmaskLutMode(args);
     if (args.use_bitmask) {
         if (args.algorithm != .sr) {
-            std.debug.print("Error: --use-bitmask requires --algorithm=sr\n", .{});
+            std.debug.print("Error: --bitmask requires --algorithm=sr\n", .{});
             return error.BitmaskRequiresSR;
         }
         if (!bitmask_lut.isSupportedNPoints(args.n_points)) {
-            std.debug.print("Error: --use-bitmask requires --n-points=1..1024\n", .{});
+            std.debug.print("Error: --bitmask requires --n-points=1..1024\n", .{});
             return error.UnsupportedNPoints;
         }
     }
@@ -395,8 +397,24 @@ fn parseArgsChecked(args: []const []const u8, start_idx: usize) ArgError!TrajArg
                     return error.InvalidArgument;
                 }
                 result.model_num = try parseModelNumber(args[i]);
-            } else if (std.mem.eql(u8, arg, "--use-bitmask")) {
+            } else if (std.mem.startsWith(u8, arg, "--bitmask=")) {
+                result.bitmask_option.setMode(arg["--bitmask=".len..]) catch return error.InvalidArgument;
                 result.use_bitmask = true;
+                result.bitmask_filter = result.bitmask_option.mode == .filter;
+            } else if (std.mem.eql(u8, arg, "--bitmask")) {
+                i += 1;
+                if (i >= args.len) {
+                    std.debug.print("Error: Missing value for --bitmask (table or filter)\n", .{});
+                    return error.InvalidArgument;
+                }
+                result.bitmask_option.setMode(args[i]) catch return error.InvalidArgument;
+                result.use_bitmask = true;
+                result.bitmask_filter = result.bitmask_option.mode == .filter;
+            } else if (std.mem.eql(u8, arg, "--use-bitmask")) {
+                // The older spelling of --bitmask=table
+                result.bitmask_option.setUseBitmask() catch return error.InvalidArgument;
+                result.use_bitmask = true;
+                result.bitmask_filter = false;
             } else if (std.mem.startsWith(u8, arg, "--bitmask-lut-mode=")) {
                 result.bitmask_lut_mode = try parseBitmaskLutMode(arg["--bitmask-lut-mode=".len..]);
             } else if (std.mem.eql(u8, arg, "--bitmask-lut-mode")) {
@@ -572,15 +590,21 @@ pub fn printHelp(io: std.Io, program_name: []const u8) void {
         \\    --altloc=MODE      Topology alternate-location handling (PDB/mmCIF): auto,
         \\                       none, all, highest-occupancy, or a single ID like A
         \\                       (default: auto)
-        \\    --use-bitmask      Use bitmask LUT optimization for SR algorithm
-        \\                       (n-points must be 1..1024)
+        \\    --bitmask=MODE     Use a precomputed occlusion table for the sr algorithm
+        \\                       (n-points must be 1..1024):
+        \\                       table   the table decides every test point; fastest,
+        \\                               approximate
+        \\                       filter  the table decides the test points it can
+        \\                               decide without rounding and the distance
+        \\                               test the rest; same result as plain sr
+        \\    --use-bitmask      Same as --bitmask=table
         \\    --bitmask-lut-mode=MODE
         \\                       Trajectory bitmask LUT reuse mode:
         \\                       single (default), per-frame, cycle
-        \\                       Non-default modes require --use-bitmask
+        \\                       Non-default modes require --bitmask=table
         \\    --bitmask-correction
         \\                       Experimental correction for bitmask quantization bias
-        \\                       Requires --use-bitmask
+        \\                       Requires --bitmask=table
         \\    --bitmask-correction-coeff=V
         \\                       Override correction coefficient (default: 0.020)
         \\    --stride=N         Process every Nth frame, N >= 1 (default: 1)
@@ -666,8 +690,14 @@ const TrajLuts = struct {
         switch (args.bitmask_lut_mode) {
             .per_frame => return .{},
             .single => return switch (args.precision) {
-                .f64 => .{ .lut_f64 = try bitmask_lut.BitmaskLut.init(allocator, args.n_points) },
-                .f32 => .{ .lut_f32 = try bitmask_lut.BitmaskLutGen(f32).init(allocator, args.n_points) },
+                .f64 => .{ .lut_f64 = if (args.bitmask_filter)
+                    try bitmask_lut.BitmaskLut.initFilter(allocator, args.n_points, .{})
+                else
+                    try bitmask_lut.BitmaskLut.init(allocator, args.n_points) },
+                .f32 => .{ .lut_f32 = if (args.bitmask_filter)
+                    try bitmask_lut.BitmaskLutGen(f32).initFilter(allocator, args.n_points, .{})
+                else
+                    try bitmask_lut.BitmaskLutGen(f32).init(allocator, args.n_points) },
             },
             .cycle => {
                 var luts = TrajLuts{
@@ -802,8 +832,8 @@ fn convertRadii(comptime T: type, allocator: Allocator, radii: []const f64) ![]T
     return out;
 }
 
-/// Worker of the batch path. Each thread processes the frames at indices
-/// thread_id, thread_id + n_threads, ... of the batch.
+/// Worker of the batch path. Each thread claims the next unclaimed frame of
+/// the batch until none is left.
 fn BatchWorker(comptime T: type) type {
     return struct {
         const Self = @This();
@@ -818,8 +848,10 @@ fn BatchWorker(comptime T: type) type {
         sasa: FrameSasa,
         error_flag: *std.atomic.Value(bool),
         error_msg: *[128]u8,
-        thread_id: usize,
-        n_threads: usize,
+        /// Next unclaimed frame of the batch. Workers claim frames one at a
+        /// time, so a slow core takes fewer frames instead of holding up the
+        /// batch.
+        next: *std.atomic.Value(usize),
 
         /// Set the error flag and store a message (first writer wins).
         fn fail(self: Self, comptime fmt: []const u8, fmt_args: anytype) void {
@@ -836,9 +868,10 @@ fn BatchWorker(comptime T: type) type {
             defer arena.deinit();
             const thread_alloc = arena.allocator();
 
-            var batch_idx = self.thread_id;
-            while (batch_idx < self.batch_count) : (batch_idx += self.n_threads) {
+            while (true) {
                 if (self.error_flag.load(.acquire)) return;
+                const batch_idx = self.next.fetchAdd(1, .monotonic);
+                if (batch_idx >= self.batch_count) return;
 
                 const frame = self.frame_data[batch_idx];
                 const atoms = types.AtomsGen(T){
@@ -1246,7 +1279,7 @@ pub fn run(allocator: Allocator, io: std.Io, args: TrajArgs) !void {
             if (args.algorithm == .sr) "Shrake-Rupley" else "Lee-Richards",
             n_threads,
             if (args.precision == .f32) "f32" else "f64",
-            if (args.use_bitmask) ", Bitmask: enabled" else "",
+            if (args.bitmask_filter) ", Bitmask: filter" else if (args.use_bitmask) ", Bitmask: table" else "",
         });
         if (args.use_bitmask) {
             const mode_name: []const u8 = switch (args.bitmask_lut_mode) {
@@ -1413,55 +1446,56 @@ fn runBatchParallel(
     const radii = try convertRadii(T, allocator, topology.r);
     defer allocator.free(radii);
 
-    // Pre-allocate batch buffers
-    const positions = try allocator.alloc(types.Vec3Gen(T), batch_size * natoms);
+    // Two sets of batch buffers: while the workers compute one batch, this
+    // thread reads the next one into the other set.
+    const positions = try allocator.alloc(types.Vec3Gen(T), 2 * batch_size * natoms);
     defer allocator.free(positions);
-    const frame_data = try allocator.alloc(FrameData, batch_size);
+    const frame_data = try allocator.alloc(FrameData, 2 * batch_size);
     defer allocator.free(frame_data);
     const frame_results = try allocator.alloc(FrameResult, batch_size);
     defer allocator.free(frame_results);
+    const threads = try allocator.alloc(std.Thread, n_threads);
+    defer allocator.free(threads);
+
+    var side: usize = 0;
+    var read_result = readBatch(
+        T,
+        reader,
+        positions[0 .. batch_size * natoms],
+        frame_data[0..batch_size],
+        batch_size,
+        natoms,
+        atom_indices,
+        frame_idx,
+        args,
+    );
 
     while (true) {
-        // Phase 1: Read batch of frames (sequential, with filtering)
-        const read_result = readBatch(
-            T,
-            reader,
-            positions,
-            frame_data,
-            batch_size,
-            natoms,
-            atom_indices,
-            frame_idx,
-            args,
-        );
-
         if (read_result.count == 0) {
             if (read_result.read_error) |err| return err;
             break;
         }
         @memset(frame_results[0..read_result.count], .{});
 
-        // Phase 2: Compute batch (parallel, frame-level distribution)
+        // Compute the batch (parallel, one frame at a time per worker)
         const thread_count = @min(n_threads, read_result.count);
         var error_flag = std.atomic.Value(bool).init(false);
         var error_msg: [128]u8 = @splat(0);
-
-        const threads = try allocator.alloc(std.Thread, thread_count);
-        defer allocator.free(threads);
+        var next = std.atomic.Value(usize).init(0);
+        const batch_frames = frame_data[side * batch_size ..][0..batch_size];
 
         for (0..thread_count) |i| {
             threads[i] = std.Thread.spawn(.{}, BatchWorker(T).run, .{BatchWorker(T){
-                .positions = positions,
+                .positions = positions[side * batch_size * natoms ..][0 .. batch_size * natoms],
                 .radii = radii,
-                .frame_data = frame_data,
+                .frame_data = batch_frames,
                 .results = frame_results,
                 .batch_count = read_result.count,
                 .natoms = natoms,
                 .sasa = sasa,
                 .error_flag = &error_flag,
                 .error_msg = &error_msg,
-                .thread_id = i,
-                .n_threads = thread_count,
+                .next = &next,
             }}) catch {
                 error_flag.store(true, .release);
                 for (threads[0..i]) |thread| {
@@ -1471,12 +1505,26 @@ fn runBatchParallel(
             };
         }
 
+        // Meanwhile, read the next batch into the other buffers
+        const other = 1 - side;
+        const next_read: BatchRead = if (read_result.eof) .{ .count = 0, .eof = true } else readBatch(
+            T,
+            reader,
+            positions[other * batch_size * natoms ..][0 .. batch_size * natoms],
+            frame_data[other * batch_size ..][0..batch_size],
+            batch_size,
+            natoms,
+            atom_indices,
+            frame_idx,
+            args,
+        );
+
         // Wait for all threads to complete
         for (threads[0..thread_count]) |thread| {
             thread.join();
         }
 
-        // Phase 3: Write results (sequential, in frame order). When a worker
+        // Write results (sequential, in frame order). When a worker
         // failed, the frames before the first unfinished one are still written
         // so the output stays a gap-free prefix of the trajectory.
         var completed: usize = 0;
@@ -1507,6 +1555,8 @@ fn runBatchParallel(
         if (read_result.read_error) |err| return err;
 
         if (read_result.eof) break;
+        read_result = next_read;
+        side = other;
     }
 }
 
@@ -1738,6 +1788,54 @@ test "TrajArgs --bitmask-lut-mode parses supported modes" {
     try std.testing.expectEqual(BitmaskLutMode.single, parseArgs(&single_args, 2).bitmask_lut_mode);
     try std.testing.expectEqual(BitmaskLutMode.per_frame, parseArgs(&per_frame_args, 2).bitmask_lut_mode);
     try std.testing.expectEqual(BitmaskLutMode.cycle, parseArgs(&cycle_args, 2).bitmask_lut_mode);
+}
+
+test "TrajArgs --bitmask=MODE and --use-bitmask" {
+    var muted = test_support.muteStderr();
+    defer muted.restore();
+
+    const table_args = [_][]const u8{ "zsasa", "traj", "--bitmask=table", "traj.xtc", "topology.pdb" };
+    const filter_args = [_][]const u8{ "zsasa", "traj", "--bitmask", "filter", "traj.xtc", "topology.pdb" };
+    const alias_args = [_][]const u8{ "zsasa", "traj", "--use-bitmask", "traj.xtc", "topology.pdb" };
+    const plain_args = [_][]const u8{ "zsasa", "traj", "traj.xtc", "topology.pdb" };
+    const table = try parseArgsChecked(&table_args, 2);
+    const filter = try parseArgsChecked(&filter_args, 2);
+    const alias = try parseArgsChecked(&alias_args, 2);
+    const plain = try parseArgsChecked(&plain_args, 2);
+    try std.testing.expectEqual(true, table.use_bitmask);
+    try std.testing.expectEqual(false, table.bitmask_filter);
+    try std.testing.expectEqual(true, filter.use_bitmask);
+    try std.testing.expectEqual(true, filter.bitmask_filter);
+    try std.testing.expectEqual(true, alias.use_bitmask);
+    try std.testing.expectEqual(false, alias.bitmask_filter);
+    try std.testing.expectEqual(false, plain.use_bitmask);
+    try std.testing.expectEqual(false, plain.bitmask_filter);
+
+    // A mode is required, and --use-bitmask is the table mode
+    const bare_args = [_][]const u8{ "zsasa", "traj", "--bitmask", "traj.xtc", "topology.pdb" };
+    const last_args = [_][]const u8{ "zsasa", "traj", "traj.xtc", "topology.pdb", "--bitmask" };
+    const unknown_args = [_][]const u8{ "zsasa", "traj", "--bitmask=exact", "traj.xtc", "topology.pdb" };
+    const both_args = [_][]const u8{ "zsasa", "traj", "--use-bitmask", "--bitmask=filter", "traj.xtc", "topology.pdb" };
+    const both_reversed_args = [_][]const u8{ "zsasa", "traj", "--bitmask=filter", "--use-bitmask", "traj.xtc", "topology.pdb" };
+    try std.testing.expectError(error.InvalidArgument, parseArgsChecked(&bare_args, 2));
+    try std.testing.expectError(error.InvalidArgument, parseArgsChecked(&last_args, 2));
+    try std.testing.expectError(error.InvalidArgument, parseArgsChecked(&unknown_args, 2));
+    try std.testing.expectError(error.InvalidArgument, parseArgsChecked(&both_args, 2));
+    try std.testing.expectError(error.InvalidArgument, parseArgsChecked(&both_reversed_args, 2));
+}
+
+test "TrajArgs: the filter mode takes no correction and no LUT reuse mode" {
+    var muted = test_support.muteStderr();
+    defer muted.restore();
+    try std.testing.expectError(
+        error.InvalidArgument,
+        validateArgs(.{ .use_bitmask = true, .bitmask_filter = true, .bitmask_correction = true, .output_path = "out.csv" }),
+    );
+    try std.testing.expectError(
+        error.InvalidArgument,
+        validateArgs(.{ .use_bitmask = true, .bitmask_filter = true, .bitmask_lut_mode = .cycle, .output_path = "out.csv" }),
+    );
+    try validateArgs(.{ .use_bitmask = true, .bitmask_filter = true, .output_path = "out.csv" });
 }
 
 test "TrajArgs non-default bitmask LUT mode requires bitmask" {

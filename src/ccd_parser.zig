@@ -184,6 +184,10 @@ pub fn parseCcdData(
     var tokenizer = Tokenizer.init(source);
 
     while (true) {
+        // Values are of no interest here (the loops and rows that are read
+        // consume their own), so runs of plain values are skipped as a whole
+        _ = tokenizer.skipPlainValues();
+
         const tok = tokenizer.next();
         switch (tok) {
             .eof => break,

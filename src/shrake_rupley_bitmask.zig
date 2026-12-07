@@ -3,6 +3,7 @@ const types = @import("types.zig");
 const test_points = @import("test_points.zig");
 const neighbor_list = @import("neighbor_list.zig");
 const bitmask_lut = @import("bitmask_lut.zig");
+const shrake_rupley_sandwich = @import("shrake_rupley_sandwich.zig");
 const thread_pool = @import("thread_pool.zig");
 const test_support = @import("test_support.zig");
 
@@ -409,7 +410,7 @@ pub fn calculateSasaParallel(
     }
 
     // Build neighbor list
-    var neighbor_list_data = try NeighborList.init(allocator, positions, input.r, config.probe_radius);
+    var neighbor_list_data = try NeighborList.initParallel(allocator, positions, input.r, config.probe_radius, actual_threads);
     defer neighbor_list_data.deinit();
 
     // Pre-compute (r[j] + probe_radius)² for each atom
@@ -908,6 +909,9 @@ pub fn ShrakeRupleyBitmaskGen(comptime T: type) type {
             lut: *const Lut,
             correction: Correction,
         ) !Result {
+            if (lut.sandwich) |*sandwich| {
+                return shrake_rupley_sandwich.ShrakeRupleySandwichGen(T).calculateSasaAtomsWithLut(allocator, atoms, config, 1, sandwich, null);
+            }
             const n_atoms = atoms.atomCount();
 
             const positions = atoms.positions;
@@ -1119,6 +1123,9 @@ pub fn ShrakeRupleyBitmaskGen(comptime T: type) type {
             lut: *const Lut,
             correction: Correction,
         ) !Result {
+            if (lut.sandwich) |*sandwich| {
+                return shrake_rupley_sandwich.ShrakeRupleySandwichGen(T).calculateSasaAtomsWithLut(allocator, atoms, config, n_threads, sandwich, null);
+            }
             const n_atoms = atoms.atomCount();
             const actual_threads = if (n_threads == 0)
                 try std.Thread.getCpuCount()
@@ -1128,7 +1135,7 @@ pub fn ShrakeRupleyBitmaskGen(comptime T: type) type {
             const positions = atoms.positions;
             const radii = atoms.radii;
 
-            var neighbor_list_data = try NList.init(allocator, positions, radii, config.probe_radius);
+            var neighbor_list_data = try NList.initParallel(allocator, positions, radii, config.probe_radius, actual_threads);
             defer neighbor_list_data.deinit();
 
             const radii_with_probe_sq = try allocator.alloc(T, n_atoms);
@@ -1192,7 +1199,7 @@ pub fn ShrakeRupleyBitmaskGen(comptime T: type) type {
             const positions = atoms.positions;
             const radii = atoms.radii;
 
-            var neighbor_list_data = try NList.init(allocator, positions, radii, config.probe_radius);
+            var neighbor_list_data = try NList.initParallel(allocator, positions, radii, config.probe_radius, actual_threads);
             defer neighbor_list_data.deinit();
 
             const radii_with_probe_sq = try allocator.alloc(T, n_atoms);

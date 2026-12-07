@@ -162,6 +162,20 @@ class TestComputeSasaTrajectory:
         with pytest.raises(ValueError, match="radii length"):
             compute_sasa_trajectory(XTC_FILE, wrong_radii)
 
+    def test_bitmask_modes(self, radii: np.ndarray) -> None:
+        """bitmask="filter" gives the areas of plain SR, "table" those of use_bitmask."""
+        plain = compute_sasa_trajectory(XTC_FILE, radii, n_points=128)
+        filtered = compute_sasa_trajectory(XTC_FILE, radii, n_points=128, bitmask="filter")
+        table = compute_sasa_trajectory(XTC_FILE, radii, n_points=128, bitmask="table")
+        older = compute_sasa_trajectory(XTC_FILE, radii, n_points=128, use_bitmask=True)
+
+        np.testing.assert_array_equal(filtered.atom_areas, plain.atom_areas)
+        np.testing.assert_array_equal(table.atom_areas, older.atom_areas)
+        assert not np.array_equal(table.atom_areas, plain.atom_areas)
+
+        with pytest.raises(ValueError, match="cannot be combined with bitmask='filter'"):
+            compute_sasa_trajectory(XTC_FILE, radii, use_bitmask=True, bitmask="filter")
+
     def test_threading(self, radii: np.ndarray) -> None:
         """Test that threading doesn't affect results."""
         result_1 = compute_sasa_trajectory(XTC_FILE, radii, n_threads=1)

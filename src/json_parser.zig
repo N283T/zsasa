@@ -150,19 +150,16 @@ fn checkDuplicateCoordinatesOptions(allocator: Allocator, input: AtomInput, opti
         }
     };
 
-    var seen: std.AutoHashMapUnmanaged(CoordKey, usize) = .empty;
+    var seen: std.AutoHashMapUnmanaged(CoordKey, void) = .empty;
     defer seen.deinit(allocator);
+    // Sized once: growing step by step rehashes every key several times
+    try seen.ensureTotalCapacity(allocator, std.math.cast(u32, n) orelse return error.OutOfMemory);
 
     var duplicate_count: usize = 0;
 
     for (0..n) |i| {
         const key = CoordKey.fromCoords(input.x[i], input.y[i], input.z[i]);
-        const result = try seen.getOrPut(allocator, key);
-        if (result.found_existing) {
-            duplicate_count += 1;
-        } else {
-            result.value_ptr.* = i;
-        }
+        duplicate_count += @intFromBool(seen.getOrPutAssumeCapacity(key).found_existing);
     }
 
     if (duplicate_count > 0 and options.log_warning) {

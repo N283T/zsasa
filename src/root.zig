@@ -39,6 +39,7 @@ pub const workflow_manifest = @import("workflow_manifest.zig");
 pub const dcd = @import("dcd.zig");
 pub const bitmask_lut = @import("bitmask_lut.zig");
 pub const shrake_rupley_bitmask = @import("shrake_rupley_bitmask.zig");
+pub const shrake_rupley_sandwich = @import("shrake_rupley_sandwich.zig");
 pub const gzip = @import("gzip.zig");
 pub const zstd = @import("zstd.zig");
 pub const compressed = @import("compressed.zig");
@@ -66,6 +67,7 @@ test {
     _ = dcd;
     _ = bitmask_lut;
     _ = shrake_rupley_bitmask;
+    _ = shrake_rupley_sandwich;
     _ = gzip;
     _ = zstd;
     _ = compressed;

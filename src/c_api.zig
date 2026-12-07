@@ -6,6 +6,7 @@
 const std = @import("std");
 const shrake_rupley = @import("shrake_rupley.zig");
 const shrake_rupley_bitmask = @import("shrake_rupley_bitmask.zig");
+const shrake_rupley_sandwich = @import("shrake_rupley_sandwich.zig");
 const bitmask_lut = @import("bitmask_lut.zig");
 const lee_richards = @import("lee_richards.zig");
 const types = @import("types.zig");
@@ -374,6 +375,66 @@ export fn zsasa_calc_sr_bitmask(
     return ZSASA_OK;
 }
 
+/// Calculate SASA with the Shrake-Rupley algorithm, using the bitmask lookup
+/// table as a filter.
+///
+/// The table decides the test points it can decide without rounding, and the
+/// distance test of `zsasa_calc_sr` decides the rest. The areas are those of
+/// `zsasa_calc_sr`; the call takes less time. Supports n_points values of
+/// 1..1024.
+///
+/// Parameters and return value: as for `zsasa_calc_sr_bitmask`.
+export fn zsasa_calc_sr_bitmask_filter(
+    x: [*]const f64,
+    y: [*]const f64,
+    z: [*]const f64,
+    radii: [*]const f64,
+    n_atoms: usize,
+    n_points: u32,
+    probe_radius: f64,
+    n_threads: usize,
+    atom_areas: [*]f64,
+    total_area: *f64,
+) callconv(.c) c_int {
+    if (n_atoms == 0 or n_points == 0 or !isPositiveFinite(f64, probe_radius) or
+        !validateAtomArraysF64(x, y, z, radii, n_atoms))
+    {
+        return ZSASA_ERROR_INVALID_INPUT;
+    }
+
+    if (!bitmask_lut.isSupportedNPoints(n_points)) {
+        return ZSASA_ERROR_UNSUPPORTED_N_POINTS;
+    }
+
+    const r_copy = c_allocator.dupe(f64, radii[0..n_atoms]) catch {
+        return ZSASA_ERROR_OUT_OF_MEMORY;
+    };
+    defer c_allocator.free(r_copy);
+
+    const input = AtomInput{
+        .x = x[0..n_atoms],
+        .y = y[0..n_atoms],
+        .z = z[0..n_atoms],
+        .r = r_copy,
+        .allocator = c_allocator,
+    };
+
+    const config = Config{
+        .n_points = n_points,
+        .probe_radius = probe_radius,
+    };
+
+    const result = shrake_rupley_sandwich.ShrakeRupleySandwichGen(f64).calculateSasa(c_allocator, input, config, n_threads, .{}, null) catch |err| {
+        return calcErrorCode(err);
+    };
+    defer c_allocator.free(result.atom_areas);
+
+    @memcpy(atom_areas[0..n_atoms], result.atom_areas);
+    total_area.* = result.total_area;
+
+    return ZSASA_OK;
+}
+
 /// Calculate SASA using Shrake-Rupley bitmask algorithm with experimental correction.
 export fn zsasa_calc_sr_bitmask_corrected(
     x: [*]const f64,
@@ -447,6 +508,8 @@ const BatchAlgorithm = enum {
     shrake_rupley,
     lee_richards,
     bitmask,
+    /// The lookup table as a filter (`bitmask_lut.Mode.filter`)
+    bitmask_filter,
 };
 
 /// One batch call, calculated in precision `T`. Every frame is copied from
@@ -477,7 +540,7 @@ fn BatchJob(comptime T: type) type {
                     .n_slices = self.param,
                     .probe_radius = self.probe_radius,
                 }),
-                .bitmask => shrake_rupley_bitmask.ShrakeRupleyBitmaskGen(T).calculateSasaAtomsWithLutAndCorrection(
+                .bitmask, .bitmask_filter => shrake_rupley_bitmask.ShrakeRupleyBitmaskGen(T).calculateSasaAtomsWithLutAndCorrection(
                     c_allocator,
                     atoms,
                     .{ .n_points = self.param, .probe_radius = self.probe_radius },
@@ -577,15 +640,19 @@ fn calculateBatchGen(
     {
         return ZSASA_ERROR_INVALID_INPUT;
     }
-    if (algorithm == .bitmask) {
+    const uses_lut = algorithm == .bitmask or algorithm == .bitmask_filter;
+    if (uses_lut) {
         if (correction_coeff < 0.0 or !std.math.isFinite(correction_coeff)) return ZSASA_ERROR_INVALID_INPUT;
         if (!bitmask_lut.isSupportedNPoints(param)) return ZSASA_ERROR_UNSUPPORTED_N_POINTS;
     }
 
     // Build the LUT once (shared across all threads/frames)
     var lut: ?bitmask_lut.BitmaskLutGen(T) = null;
-    if (algorithm == .bitmask) {
-        lut = bitmask_lut.BitmaskLutGen(T).init(c_allocator, param) catch {
+    if (uses_lut) {
+        lut = (if (algorithm == .bitmask_filter)
+            bitmask_lut.BitmaskLutGen(T).initFilter(c_allocator, param, .{})
+        else
+            bitmask_lut.BitmaskLutGen(T).init(c_allocator, param)) catch {
             return ZSASA_ERROR_OUT_OF_MEMORY;
         };
     }
@@ -942,6 +1009,40 @@ export fn zsasa_calc_sr_batch_bitmask_f32_corrected(
         correction_coeff,
         atom_areas,
     );
+}
+
+/// Calculate SASA for multiple frames with the Shrake-Rupley algorithm, using
+/// the bitmask lookup table as a filter.
+///
+/// The areas are those of `zsasa_calc_sr_batch`; the table is built once and
+/// used for every frame. Parameters and return value: as for
+/// `zsasa_calc_sr_batch_bitmask`.
+export fn zsasa_calc_sr_batch_bitmask_filter(
+    coordinates: [*]const f32,
+    n_frames: usize,
+    n_atoms: usize,
+    radii: [*]const f32,
+    n_points: u32,
+    probe_radius: f32,
+    n_threads: usize,
+    atom_areas: [*]f32,
+) callconv(.c) c_int {
+    return calculateBatchGen(f64, .bitmask_filter, coordinates, n_frames, n_atoms, radii, n_points, probe_radius, n_threads, false, 0.0, atom_areas);
+}
+
+/// Same as `zsasa_calc_sr_batch_bitmask_filter` in f32 precision throughout:
+/// the areas are those of `zsasa_calc_sr_batch_f32`.
+export fn zsasa_calc_sr_batch_bitmask_filter_f32(
+    coordinates: [*]const f32,
+    n_frames: usize,
+    n_atoms: usize,
+    radii: [*]const f32,
+    n_points: u32,
+    probe_radius: f32,
+    n_threads: usize,
+    atom_areas: [*]f32,
+) callconv(.c) c_int {
+    return calculateBatchGen(f32, .bitmask_filter, coordinates, n_frames, n_atoms, radii, n_points, probe_radius, n_threads, false, 0.0, atom_areas);
 }
 
 /// Calculate SASA using Lee-Richards algorithm.
@@ -1724,6 +1825,104 @@ test "zsasa_calc_sr_batch_bitmask_f32 basic" {
 
     try std.testing.expectEqual(ZSASA_OK, result);
     try std.testing.expect(atom_areas[0] > 100.0 and atom_areas[0] < 110.0);
+}
+
+/// A cloud of overlapping atoms: coordinates as x, y, z arrays and as the
+/// interleaved f32 layout of the batch functions.
+const FilterTestCloud = struct {
+    const n = 400;
+    x: [n]f64,
+    y: [n]f64,
+    z: [n]f64,
+    radii: [n]f64,
+    xyz_f32: [3 * n]f32,
+    radii_f32: [n]f32,
+
+    fn init(seed: u64) FilterTestCloud {
+        var cloud: FilterTestCloud = undefined;
+        var prng = std.Random.DefaultPrng.init(seed);
+        const random = prng.random();
+        for (0..n) |i| {
+            // f32 values, so that both layouts hold the same numbers
+            const p = [3]f32{ random.float(f32) * 22.0, random.float(f32) * 22.0, random.float(f32) * 22.0 };
+            const r: f32 = 1.2 + random.float(f32) * 0.8;
+            cloud.x[i] = p[0];
+            cloud.y[i] = p[1];
+            cloud.z[i] = p[2];
+            cloud.radii[i] = r;
+            cloud.xyz_f32[3 * i ..][0..3].* = p;
+            cloud.radii_f32[i] = r;
+        }
+        return cloud;
+    }
+};
+
+test "zsasa_calc_sr_bitmask_filter gives the areas of zsasa_calc_sr" {
+    const cloud = FilterTestCloud.init(5);
+    const n = FilterTestCloud.n;
+    for ([_]u32{ 1, 100, 128, 1024 }) |n_points| {
+        for ([_]usize{ 1, 4 }) |n_threads| {
+            var plain: [n]f64 = undefined;
+            var filtered: [n]f64 = undefined;
+            var table: [n]f64 = undefined;
+            var plain_total: f64 = 0.0;
+            var filtered_total: f64 = 0.0;
+            var table_total: f64 = 0.0;
+            try std.testing.expectEqual(ZSASA_OK, zsasa_calc_sr(&cloud.x, &cloud.y, &cloud.z, &cloud.radii, n, n_points, 1.4, n_threads, &plain, &plain_total));
+            try std.testing.expectEqual(ZSASA_OK, zsasa_calc_sr_bitmask_filter(&cloud.x, &cloud.y, &cloud.z, &cloud.radii, n, n_points, 1.4, n_threads, &filtered, &filtered_total));
+            try std.testing.expectEqualSlices(f64, &plain, &filtered);
+            try std.testing.expectApproxEqRel(plain_total, filtered_total, 1e-12);
+
+            // The cloud is one on which the table mode gives other areas, so
+            // the comparison above is not one of the table mode with itself
+            if (n_points == 128) {
+                try std.testing.expectEqual(ZSASA_OK, zsasa_calc_sr_bitmask(&cloud.x, &cloud.y, &cloud.z, &cloud.radii, n, n_points, 1.4, n_threads, &table, &table_total));
+                try std.testing.expect(!std.mem.eql(f64, &plain, &table));
+            }
+        }
+    }
+}
+
+test "zsasa_calc_sr_bitmask_filter rejects bad arguments" {
+    const x = [_]f64{0.0};
+    const radii = [_]f64{1.5};
+    var atom_areas = [_]f64{0.0};
+    var total_area: f64 = 0.0;
+    try std.testing.expectEqual(ZSASA_ERROR_INVALID_INPUT, zsasa_calc_sr_bitmask_filter(&x, &x, &x, &radii, 0, 128, 1.4, 1, &atom_areas, &total_area));
+    try std.testing.expectEqual(ZSASA_ERROR_INVALID_INPUT, zsasa_calc_sr_bitmask_filter(&x, &x, &x, &radii, 1, 0, 1.4, 1, &atom_areas, &total_area));
+    try std.testing.expectEqual(ZSASA_ERROR_INVALID_INPUT, zsasa_calc_sr_bitmask_filter(&x, &x, &x, &radii, 1, 128, -1.0, 1, &atom_areas, &total_area));
+    try std.testing.expectEqual(ZSASA_ERROR_UNSUPPORTED_N_POINTS, zsasa_calc_sr_bitmask_filter(&x, &x, &x, &radii, 1, 2000, 1.4, 1, &atom_areas, &total_area));
+    const nan = [_]f64{std.math.nan(f64)};
+    try std.testing.expectEqual(ZSASA_ERROR_INVALID_INPUT, zsasa_calc_sr_bitmask_filter(&nan, &x, &x, &radii, 1, 128, 1.4, 1, &atom_areas, &total_area));
+}
+
+test "the filter batch exports give the areas of the plain batch exports" {
+    const n = FilterTestCloud.n;
+    const n_frames = 3;
+    var coordinates: [n_frames * 3 * n]f32 = undefined;
+    var radii: [n]f32 = undefined;
+    for (0..n_frames) |frame| {
+        const cloud = FilterTestCloud.init(20 + frame);
+        coordinates[frame * 3 * n ..][0 .. 3 * n].* = cloud.xyz_f32;
+        if (frame == 0) radii = cloud.radii_f32;
+    }
+
+    for ([_]usize{ 1, 3 }) |n_threads| {
+        var plain: [n_frames * n]f32 = undefined;
+        var filtered: [n_frames * n]f32 = undefined;
+        try std.testing.expectEqual(ZSASA_OK, zsasa_calc_sr_batch(&coordinates, n_frames, n, &radii, 128, 1.4, n_threads, &plain));
+        try std.testing.expectEqual(ZSASA_OK, zsasa_calc_sr_batch_bitmask_filter(&coordinates, n_frames, n, &radii, 128, 1.4, n_threads, &filtered));
+        try std.testing.expectEqualSlices(f32, &plain, &filtered);
+
+        try std.testing.expectEqual(ZSASA_OK, zsasa_calc_sr_batch_f32(&coordinates, n_frames, n, &radii, 128, 1.4, n_threads, &plain));
+        try std.testing.expectEqual(ZSASA_OK, zsasa_calc_sr_batch_bitmask_filter_f32(&coordinates, n_frames, n, &radii, 128, 1.4, n_threads, &filtered));
+        try std.testing.expectEqualSlices(f32, &plain, &filtered);
+    }
+
+    var areas: [n_frames * n]f32 = undefined;
+    try std.testing.expectEqual(ZSASA_ERROR_UNSUPPORTED_N_POINTS, zsasa_calc_sr_batch_bitmask_filter(&coordinates, n_frames, n, &radii, 2000, 1.4, 1, &areas));
+    try std.testing.expectEqual(ZSASA_ERROR_UNSUPPORTED_N_POINTS, zsasa_calc_sr_batch_bitmask_filter_f32(&coordinates, n_frames, n, &radii, 2000, 1.4, 1, &areas));
+    try std.testing.expectEqual(ZSASA_ERROR_INVALID_INPUT, zsasa_calc_sr_batch_bitmask_filter(&coordinates, 0, n, &radii, 128, 1.4, 1, &areas));
 }
 
 /// Two overlapping atoms, so both are partly buried, and a third far away

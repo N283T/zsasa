@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const toml_parser = @import("toml_parser.zig");
 const altloc = @import("altloc.zig");
+const bitmask_lut = @import("bitmask_lut.zig");
 
 pub const WorkflowError = error{
     UnsupportedVersion,
@@ -80,7 +81,11 @@ pub const Calculation = struct {
     include_water: ?bool = null,
     /// Residue names to leave out (`--exclude-residues`)
     exclude_residues: ?[]const []const u8 = null,
+    /// The older key: `true` is `bitmask = "table"`. Not given together with
+    /// `bitmask`.
     use_bitmask: ?bool = null,
+    /// `bitmask`: "table" or "filter", as for the `--bitmask` flag.
+    bitmask: ?bitmask_lut.Mode = null,
     timing: ?bool = null,
     quiet: ?bool = null,
     auth_chain: ?bool = null,
@@ -536,13 +541,20 @@ fn parseCalculation(allocator: Allocator, table: toml_parser.Table) Error!Calcul
         "algorithm",         "threads",        "probe_radius",     "n_points", "n_slices",      "precision",
         "include_hydrogens", "include_hetatm", "use_bitmask",      "timing",   "quiet",         "auth_chain",
         "residue_map",       "per_residue",    "rsa",              "polar",    "validate_only", "altloc",
-        "lr_trig",           "include_water",  "exclude_residues",
+        "lr_trig",           "include_water",  "exclude_residues", "bitmask",
     });
     const lr_trig = try optionalString(table.entries, "lr_trig");
     if (lr_trig) |value| {
         if (!std.mem.eql(u8, value, "exact") and !std.mem.eql(u8, value, "fast")) {
             return error.InvalidFieldType;
         }
+    }
+    const use_bitmask = try optionalBool(table.entries, "use_bitmask");
+    var bitmask: ?bitmask_lut.Mode = null;
+    if (try optionalString(table.entries, "bitmask")) |value| {
+        // `use_bitmask` is the older spelling of `bitmask = "table"`: one of the two
+        if (use_bitmask != null) return error.InvalidFieldType;
+        bitmask = bitmask_lut.Mode.parse(value) orelse return error.InvalidFieldType;
     }
     return .{
         .algorithm = try optionalString(table.entries, "algorithm"),
@@ -556,7 +568,8 @@ fn parseCalculation(allocator: Allocator, table: toml_parser.Table) Error!Calcul
         .include_hetatm = try optionalBool(table.entries, "include_hetatm"),
         .include_water = try optionalBool(table.entries, "include_water"),
         .exclude_residues = try optionalStringOrStringArray(allocator, table.entries, "exclude_residues"),
-        .use_bitmask = try optionalBool(table.entries, "use_bitmask"),
+        .use_bitmask = use_bitmask,
+        .bitmask = bitmask,
         .timing = try optionalBool(table.entries, "timing"),
         .quiet = try optionalBool(table.entries, "quiet"),
         .auth_chain = try optionalBool(table.entries, "auth_chain"),
@@ -1282,6 +1295,51 @@ test "parse legacy flat batch manifest" {
     try std.testing.expectEqual(@as(usize, 1), workflow.jobs.len);
     try std.testing.expectEqualStrings("chain_A", workflow.jobs[0].name);
     try std.testing.expectEqualStrings("A", workflow.jobs[0].chains.?[0]);
+}
+
+test "calculation bitmask accepts table and filter, is optional, and does not go with use_bitmask" {
+    const allocator = std.testing.allocator;
+    const header =
+        \\version = 1
+        \\kind = "workflow"
+        \\
+        \\[calculation]
+        \\algorithm = "sr"
+        \\
+    ;
+
+    {
+        var workflow = try parse(allocator, header ++ "bitmask = \"table\"\n");
+        defer workflow.deinit();
+        try std.testing.expectEqual(bitmask_lut.Mode.table, workflow.calculation.bitmask.?);
+        try std.testing.expect(workflow.calculation.use_bitmask == null);
+    }
+    {
+        var workflow = try parse(allocator, header ++ "bitmask = \"filter\"\n");
+        defer workflow.deinit();
+        try std.testing.expectEqual(bitmask_lut.Mode.filter, workflow.calculation.bitmask.?);
+    }
+    {
+        var workflow = try parse(allocator, header);
+        defer workflow.deinit();
+        try std.testing.expect(workflow.calculation.bitmask == null);
+    }
+
+    try std.testing.expectError(error.InvalidFieldType, parse(allocator, header ++ "bitmask = \"exact\"\n"));
+    try std.testing.expectError(error.InvalidFieldType, parse(allocator, header ++ "bitmask = \"\"\n"));
+    try std.testing.expectError(error.InvalidFieldType, parse(allocator, header ++ "bitmask = true\n"));
+    try std.testing.expectError(error.InvalidFieldType, parse(allocator, header ++ "use_bitmask = true\nbitmask = \"table\"\n"));
+    try std.testing.expectError(error.InvalidFieldType, parse(allocator, header ++ "use_bitmask = false\nbitmask = \"filter\"\n"));
+}
+
+test "bitmask is a [calculation] key only: the legacy root form rejects it" {
+    const input =
+        \\version = 1
+        \\input_dir = "structures"
+        \\bitmask = "filter"
+        \\
+    ;
+    try std.testing.expectError(error.UnknownField, parse(std.testing.allocator, input));
 }
 
 test "calculation lr_trig accepts exact and fast, is optional, and rejects anything else" {

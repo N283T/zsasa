@@ -678,7 +678,7 @@ pub fn calculateSasaParallel(
 
     // Build neighbor list with effective radii
     // Note: pass probe_radius=0 since we already added it to radii
-    var neighbor_list = try NeighborList.init(allocator, positions, radii, 0.0);
+    var neighbor_list = try NeighborList.initParallel(allocator, positions, radii, 0.0, actual_threads);
     defer neighbor_list.deinit();
 
     // Estimate max neighbors for arc buffer allocation
@@ -1401,7 +1401,7 @@ pub fn LeeRichardsGen(comptime T: type) type {
             }
 
             // Build neighbor list with effective radii
-            var neighbor_list = try NList.init(allocator, positions, radii, 0.0);
+            var neighbor_list = try NList.initParallel(allocator, positions, radii, 0.0, actual_threads);
             defer neighbor_list.deinit();
 
             // Estimate max neighbors for arc buffer allocation

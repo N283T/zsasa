@@ -259,6 +259,7 @@ def compute_sasa_trajectory_summary(
     use_bitmask: bool = False,
     bitmask_correction: bool = False,
     bitmask_correction_coeff: float | None = None,
+    bitmask: Literal["table", "filter"] | None = None,
 ) -> TrajectorySasaSummaryResult:
     """Compute DCD SASA totals/residue aggregates without retaining atom areas.
 
@@ -290,6 +291,7 @@ def compute_sasa_trajectory_summary(
             use_bitmask=use_bitmask,
             bitmask_correction=bitmask_correction,
             bitmask_correction_coeff=bitmask_correction_coeff,
+            bitmask=bitmask,
         )
         total_chunks.append(atom_areas.sum(axis=1))
         _append_residue_areas(residue_chunks, atom_areas, mapping, n_residues)
@@ -348,6 +350,7 @@ def compute_sasa_trajectory(
     use_bitmask: bool = False,
     bitmask_correction: bool = False,
     bitmask_correction_coeff: float | None = None,
+    bitmask: Literal["table", "filter"] | None = None,
 ) -> TrajectorySasaResult:
     """Compute SASA for a DCD trajectory using native Zig reader.
 
@@ -377,12 +380,18 @@ def compute_sasa_trajectory(
         Stop before this frame (exclusive, non-negative). Default: None (all frames).
     step : int, optional
         Process every Nth frame (positive). Default: 1.
+    bitmask : {"table", "filter"}, optional
+        Use a precomputed occlusion table for the SR algorithm.
+        "table": the table decides every test point (fastest,
+        approximate). "filter": the table decides the test points it
+        can decide without rounding and the distance test decides the
+        rest, which gives the same areas as without the table in less
+        time. Supports n_points 1..1024. Default: None (no table).
     use_bitmask : bool, optional
-        Use bitmask LUT optimization for SR algorithm.
-        Supports n_points 1..1024. Default: False.
+        Same as ``bitmask="table"``. Default: False.
     bitmask_correction : bool, optional
         Apply experimental bitmask exposed-fraction correction.
-        Requires use_bitmask=True. Default: False.
+        Requires ``bitmask="table"``. Default: False.
     bitmask_correction_coeff : float, optional
         Override the experimental correction coefficient.
         None uses the library default.
@@ -457,6 +466,7 @@ def compute_sasa_trajectory(
         use_bitmask=use_bitmask,
         bitmask_correction=bitmask_correction,
         bitmask_correction_coeff=bitmask_correction_coeff,
+        bitmask=bitmask,
     )
 
     return TrajectorySasaResult(
