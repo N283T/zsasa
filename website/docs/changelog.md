@@ -8,6 +8,16 @@ All notable changes to zsasa. See [GitHub Releases](https://github.com/N283T/zsa
 
 ## Unreleased
 
+## [v0.15.0](https://github.com/N283T/zsasa/releases/tag/v0.15.0) — 2026-12-07
+
+### Upgrade notes
+
+Results do not change in this release: with the same options, the output of 0.14.0 and 0.15.0 is the same. Three things are new or read differently:
+
+- `--bitmask=MODE` is the way to turn the bitmask lookup table on, with `table` (what `--use-bitmask` does) or `filter` (new, with the results of a run without the option). `--use-bitmask`, `use_bitmask = true` in a workflow and `use_bitmask=True` in Python keep working and mean the table mode.
+- Error messages about the bitmask options name `--bitmask` where they named `--use-bitmask`.
+- `traj` prints `Bitmask: table` or `Bitmask: filter` where it printed `Bitmask: enabled`.
+
 ### Added
 
 - **`--bitmask=filter`: the bitmask table as a filter, with the results of plain Shrake-Rupley.** The bitmask lookup table can now be used in two ways, chosen with `--bitmask=MODE` in `calc`, `batch` and `traj`. `--bitmask=table` is the existing bitmask mode: the table decides every test point, which is the fastest and gives totals that differ slightly from plain SR because neighbor directions and distances are rounded to the cells of the table. `--bitmask=filter` is new: the table holds two masks per cell, the test points every neighbor in the cell occludes and the test points some neighbor in the cell could occlude, and only the points between the two go through the distance test of plain SR. The output is that of a run without `--bitmask`, in `f32` and in `f64`. On an Apple M4 with `--precision=f32` and 128 points, the filter mode takes 1.02 to 1.13 times the wall time of the table mode and is 3.7 to 3.8 times faster than plain SR on small structures and trajectories: `batch` over 4,370 AFDB E. coli PDB files, 23.4 s (plain), 6.0 s (table) and 6.3 s (filter) on one thread and 3.45, 0.82 and 0.91 s on 10; `traj` on a 33,377-atom system (1,001 frames, 10 threads), 13.6, 3.2 and 3.6 s; `calc` on 9fqr (4.5 million atoms, mmCIF, 10 threads), where reading the file is most of the time, 2.59, 1.43 and 1.46 s. The mode is required (`--bitmask` alone is an error), `--n-points` must be 1 to 1024 as for the table mode, and `--bitmask-correction`, `--bitmask-lut-mode` other than `single` and `--adaptive-sr` belong to the table mode and are rejected with `--bitmask=filter`.
