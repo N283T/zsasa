@@ -13,6 +13,10 @@ date-released: "2026-12-07"
 license: MIT
 repository-code: "https://github.com/N283T/zsasa"
 url: "https://github.com/N283T/zsasa"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24925700"
+    description: "Zenodo archive of all releases; resolves to the latest one"
 keywords:
   - sasa
   - solvent-accessible-surface-area
