@@ -8,8 +8,8 @@ authors:
     given-names: "Tsubasa"
     orcid: "https://orcid.org/0009-0003-2202-8741"
     affiliation: "Artificial Intelligence Research Center (AIRC), National Institute of Advanced Industrial Science and Technology (AIST); Graduate School of Medical Life Science, Yokohama City University"
-version: "0.14.0"
-date-released: "2026-11-26"
+version: "0.15.0"
+date-released: "2026-12-07"
 license: MIT
 repository-code: "https://github.com/N283T/zsasa"
 url: "https://github.com/N283T/zsasa"
