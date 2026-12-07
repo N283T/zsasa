@@ -21,4 +21,6 @@ If you use zsasa in your research, please cite the bioRxiv preprint:
 }
 ```
 
+Each release from v0.15.0 on is archived on Zenodo. [doi:10.5281/zenodo.24925700](https://doi.org/10.5281/zenodo.24925700) always points to the latest release, and every release has a DOI of its own on that page; use it to name the version of the software you ran.
+
 The repository also provides machine-readable citation metadata in [`CITATION.cff`](https://github.com/N283T/zsasa/blob/main/CITATION.cff).

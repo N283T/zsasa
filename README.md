@@ -9,6 +9,7 @@
   <a href="https://github.com/N283T/zsasa/actions/workflows/ci.yml"><img src="https://github.com/N283T/zsasa/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://pypi.org/project/zsasa/"><img src="https://img.shields.io/pypi/v/zsasa?color=blue" alt="PyPI"></a>
   <a href="https://doi.org/10.64898/2026.06.29.733683"><img src="https://img.shields.io/badge/bioRxiv-10.64898%2F2026.06.29.733683-B31B1B" alt="bioRxiv"></a>
+  <a href="https://doi.org/10.5281/zenodo.24925700"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.24925700.svg" alt="Zenodo DOI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://ziglang.org/"><img src="https://img.shields.io/badge/Zig-0.17.0+-f7a41d?logo=zig&logoColor=white" alt="Zig"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.11+-3776ab?logo=python&logoColor=white" alt="Python"></a>
@@ -101,6 +102,8 @@ If you use zsasa in your research, please cite the bioRxiv preprint:
   doi     = {10.64898/2026.06.29.733683}
 }
 ```
+
+Each release from v0.15.0 on is archived on Zenodo. [doi:10.5281/zenodo.24925700](https://doi.org/10.5281/zenodo.24925700) always points to the latest release, and every release has a DOI of its own on that page; use it to name the version of the software you ran.
 
 ## Feedback
 

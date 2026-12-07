@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- **Zenodo DOI.** Releases from v0.15.0 on are archived on Zenodo. The README, the Citation page and `CITATION.cff` give the DOI that resolves to the latest release, [10.5281/zenodo.24925700](https://doi.org/10.5281/zenodo.24925700); each release has its own DOI on that page.
+
 ## [0.15.0] - 2026-12-07
 
 ### Upgrade notes
