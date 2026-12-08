@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Peak memory of `batch` on models with collapsed chains.** Since 0.15.0 the neighbor lists are stored in a list that grows while it is filled. `batch` allocates from a per-worker arena, where every buffer the list outgrows stays until the file is done, and a worker keeps the capacity of the largest file it has seen. For ordinary structures that is a few megabytes, but a predicted model whose chains are piled on top of each other has thousands of neighbors per atom: one AFDB homodimer model of 20,192 atoms took 803 MiB in a two-partner workflow, against 641 MiB with 0.12.1, and the 91,637 human homodimer models of the AFDB/NVIDIA release peaked at 2,239 MiB with 20 workers, against 1,667 MiB. When the cells around the atoms hold more than 2,048 atoms per atom on average, the neighbors are now counted first and stored in one allocation of the final size. The model above is back at 641 MiB and the homodimer run at 1,661 MiB, in the same wall time. Results are unchanged, and so is the speed on ordinary structures (4,370 AFDB E. coli PDB files, `--bitmask=filter`, f32, 10 threads on an Apple M4: 1.00 s before and after).
+
 ### Documentation
 
 - **Zenodo DOI.** Releases from v0.15.0 on are archived on Zenodo. The README, the Citation page and `CITATION.cff` give the DOI that resolves to the latest release, [10.5281/zenodo.24925700](https://doi.org/10.5281/zenodo.24925700); each release has its own DOI on that page.
