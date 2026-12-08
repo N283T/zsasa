@@ -546,7 +546,7 @@ pub fn NeighborListGen(comptime T: type) type {
             radii: []const T,
             probe_radius: T,
         ) !Self {
-            return initWithDenseLimit(allocator, positions, radii, probe_radius, maxDenseCells(positions.len), 1);
+            return initWithDenseLimit(allocator, positions, radii, probe_radius, maxDenseCells(positions.len), 1, max_grown_candidates_per_atom);
         }
 
         /// Same lists as `init`, built on up to `n_threads` threads when the grid is dense
@@ -558,11 +558,12 @@ pub fn NeighborListGen(comptime T: type) type {
             probe_radius: T,
             n_threads: usize,
         ) !Self {
-            return initWithDenseLimit(allocator, positions, radii, probe_radius, maxDenseCells(positions.len), n_threads);
+            return initWithDenseLimit(allocator, positions, radii, probe_radius, maxDenseCells(positions.len), n_threads, max_grown_candidates_per_atom);
         }
 
-        /// Same as `init` with an explicit limit on the size of a dense grid.
-        /// The limit selects the layout of the grid only; the result does not depend on it.
+        /// Same as `init` with an explicit limit on the size of a dense grid and on the
+        /// candidates per atom up to which a dense scan grows its list. The limits select
+        /// the layout of the grid and how the list is built; the result depends on neither.
         fn initWithDenseLimit(
             allocator: Allocator,
             positions: []const Vec,
@@ -570,6 +571,7 @@ pub fn NeighborListGen(comptime T: type) type {
             probe_radius: T,
             max_dense_cells: usize,
             n_threads: usize,
+            max_grown_candidates: usize,
         ) !Self {
             const n_atoms = positions.len;
             if (n_atoms == 0) return error.NoAtoms;
@@ -587,7 +589,7 @@ pub fn NeighborListGen(comptime T: type) type {
             var cell_list = try CellListT.initWithDenseLimit(allocator, positions, cell_size, max_dense_cells);
             defer cell_list.deinit();
 
-            if (!cell_list.isSparse()) return initDenseScan(allocator, &cell_list, positions, radii, probe_radius, n_threads);
+            if (!cell_list.isSparse()) return initDenseScan(allocator, &cell_list, positions, radii, probe_radius, n_threads, max_grown_candidates);
 
             // Pass 1: count neighbor pairs
             const counts = try allocator.alloc(u32, n_atoms);
@@ -631,6 +633,32 @@ pub fn NeighborListGen(comptime T: type) type {
             sz: []const T,
             sr: []const T,
             two_probe: T,
+
+            /// Number of atom pairs the scan tests: for every atom, the atoms in its cell and
+            /// the cells around it. An upper bound of the number of neighbors.
+            fn candidates(self: Scan) usize {
+                const cell_list = self.cell_list;
+                const nx = cell_list.nx;
+                const ny = cell_list.ny;
+                const nz = cell_list.nz;
+                var total: usize = 0;
+                for (self.positions) |pos| {
+                    const ix = axisCell(T, pos.x, cell_list.x_min, cell_list.cell_size, nx);
+                    const iy = axisCell(T, pos.y, cell_list.y_min, cell_list.cell_size, ny);
+                    const iz = axisCell(T, pos.z, cell_list.z_min, cell_list.cell_size, nz);
+                    const x_lo = ix -| 1;
+                    const x_hi = @min(ix + 1, nx - 1);
+                    var z = iz -| 1;
+                    while (z <= @min(iz + 1, nz - 1)) : (z += 1) {
+                        var y = iy -| 1;
+                        while (y <= @min(iy + 1, ny - 1)) : (y += 1) {
+                            const row = (z * ny + y) * nx;
+                            total += cell_list.cell_offsets[row + x_hi + 1] - cell_list.cell_offsets[row + x_lo];
+                        }
+                    }
+                }
+                return total;
+            }
 
             /// Append the neighbors of the atoms `first..last` to `list` and set
             /// `ends[i - first]` to the length of the list after atom `i`.
@@ -710,6 +738,7 @@ pub fn NeighborListGen(comptime T: type) type {
             radii: []const T,
             probe_radius: T,
             n_threads: usize,
+            max_grown_candidates: usize,
         ) !Self {
             const n_atoms = positions.len;
             const sorted = cell_list.atom_indices;
@@ -746,6 +775,14 @@ pub fn NeighborListGen(comptime T: type) type {
                 return Self{ .neighbor_indices = neighbor_indices, .offsets = offsets, .allocator = allocator };
             }
 
+            // A list that grows leaves every buffer it outgrows behind in an arena, which
+            // batch mode uses. That is small for ordinary structures; where atoms are packed
+            // far more tightly than in a real structure, count first and allocate once.
+            if (scan.candidates() / n_atoms > max_grown_candidates) {
+                const neighbor_indices = try scanCounted(allocator, scan, offsets);
+                return Self{ .neighbor_indices = neighbor_indices, .offsets = offsets, .allocator = allocator };
+            }
+
             var list: std.ArrayList(u32) = .empty;
             errdefer list.deinit(allocator);
             try list.ensureTotalCapacity(allocator, n_atoms * 48);
@@ -757,6 +794,38 @@ pub fn NeighborListGen(comptime T: type) type {
                 .offsets = offsets,
                 .allocator = allocator,
             };
+        }
+
+        /// Most atoms per atom in the cells around it for which the list of all neighbors is
+        /// grown while it is filled. A protein, with or without hydrogens and solvent, has a
+        /// few hundred to about a thousand; of these about one in six is a neighbor.
+        const max_grown_candidates_per_atom = 2048;
+
+        /// The scan of `initDenseScan` in two passes, counting the neighbors before storing
+        /// them, so that the result is the only allocation that grows with their number.
+        /// Fills `offsets` and returns the neighbors, in the order of a single scan.
+        fn scanCounted(allocator: Allocator, scan: Scan, offsets: []u32) ![]u32 {
+            const n_atoms = scan.positions.len;
+            // The neighbors of one atom
+            var one: std.ArrayList(u32) = .empty;
+            defer one.deinit(allocator);
+            var end: [1]u32 = undefined;
+
+            for (0..n_atoms) |i| {
+                one.clearRetainingCapacity();
+                try scan.atoms(allocator, &one, i, i + 1, &end);
+                // Offsets are 32-bit
+                offsets[i + 1] = std.math.add(u32, offsets[i], end[0]) catch return error.OutOfMemory;
+            }
+
+            const neighbor_indices = try allocator.alloc(u32, offsets[n_atoms]);
+            errdefer allocator.free(neighbor_indices);
+            for (0..n_atoms) |i| {
+                one.clearRetainingCapacity();
+                try scan.atoms(allocator, &one, i, i + 1, &end);
+                @memcpy(neighbor_indices[offsets[i]..offsets[i + 1]], one.items);
+            }
+            return neighbor_indices;
         }
 
         /// A contiguous range of atoms scanned by one thread into its own list.
@@ -1519,13 +1588,13 @@ test "NeighborList - sparse and dense layouts give identical lists" {
         for (layouts, 0..) |centers, layout_idx| {
             fillClusters(T, 1000 + layout_idx, centers, 18.0, &positions, &radii);
 
-            var dense = try NeighborListGen(T).initWithDenseLimit(allocator, &positions, &radii, 1.4, std.math.maxInt(usize), 1);
+            var dense = try NeighborListGen(T).initWithDenseLimit(allocator, &positions, &radii, 1.4, std.math.maxInt(usize), 1, NeighborListGen(T).max_grown_candidates_per_atom);
             defer dense.deinit();
             try expectMatchesBruteForce(T, dense, &positions, &radii, 1.4);
 
             // Same neighbors in the same order, whatever the limit
             for ([_]usize{ 0, 1, 27, 1000 }) |max_dense_cells| {
-                var neighbor_list = try NeighborListGen(T).initWithDenseLimit(allocator, &positions, &radii, 1.4, max_dense_cells, 1);
+                var neighbor_list = try NeighborListGen(T).initWithDenseLimit(allocator, &positions, &radii, 1.4, max_dense_cells, 1, NeighborListGen(T).max_grown_candidates_per_atom);
                 defer neighbor_list.deinit();
                 try std.testing.expectEqualSlices(u32, dense.offsets, neighbor_list.offsets);
                 try std.testing.expectEqualSlices(u32, dense.neighbor_indices, neighbor_list.neighbor_indices);
@@ -1613,6 +1682,36 @@ test "NeighborList - built on several threads it is the list of one thread" {
             defer parallel.deinit();
             try std.testing.expectEqualSlices(u32, serial.offsets, parallel.offsets);
             try std.testing.expectEqualSlices(u32, serial.neighbor_indices, parallel.neighbor_indices);
+        }
+    }
+}
+
+test "NeighborList - counted and grown scans give identical lists" {
+    const allocator = std.testing.allocator;
+
+    inline for (.{ f32, f64 }) |T| {
+        const Vec = Vec3Gen(T);
+        const List = NeighborListGen(T);
+        // Atoms piled on top of each other, as in a collapsed predicted model: every atom
+        // has all the others in the cells around it.
+        const n = 3000;
+        var positions: [n]Vec = undefined;
+        var radii: [n]T = undefined;
+        fillClusters(T, 7, &.{.{ .x = 0.0, .y = 0.0, .z = 0.0 }}, 8.0, &positions, &radii);
+
+        // The default takes the counted scan here
+        var default = try List.init(allocator, &positions, &radii, 1.4);
+        defer default.deinit();
+        try std.testing.expect(default.neighbor_indices.len / n > List.max_grown_candidates_per_atom / 6);
+        try expectMatchesBruteForce(T, default, &positions, &radii, 1.4);
+
+        var grown = try List.initWithDenseLimit(allocator, &positions, &radii, 1.4, maxDenseCells(n), 1, std.math.maxInt(usize));
+        defer grown.deinit();
+        var counted = try List.initWithDenseLimit(allocator, &positions, &radii, 1.4, maxDenseCells(n), 1, 0);
+        defer counted.deinit();
+        for ([_]List{ grown, counted }) |list| {
+            try std.testing.expectEqualSlices(u32, default.offsets, list.offsets);
+            try std.testing.expectEqualSlices(u32, default.neighbor_indices, list.neighbor_indices);
         }
     }
 }
