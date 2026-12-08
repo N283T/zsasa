@@ -1,23 +1,23 @@
 {
-  "doi": "10.5281/zenodo.23898582",
+  "doi": "10.5281/zenodo.24976548",
   "files": [
     {
       "name": "afdb_heterodimers.parquet",
-      "url": "https://zenodo.org/records/23898582/files/afdb_heterodimers.parquet?download=1",
-      "size": 43718745,
-      "sha256": "a8f658820605a2db0df7ce4f5fbf7ab166cbc8d347f17401b9d70757db2511bb"
+      "url": "https://zenodo.org/records/24976548/files/afdb_heterodimers.parquet?download=1",
+      "size": 43724213,
+      "sha256": "c1df06f2739f9e2f9494d344a750b972aaf8d0ab6fc91896e794d376daba5a08"
     },
     {
       "name": "afdb_homodimers.parquet",
-      "url": "https://zenodo.org/records/23898582/files/afdb_homodimers.parquet?download=1",
-      "size": 8589240,
-      "sha256": "21de9180ce47de65a6272acb458b33018678d778b02f38019d0b63c38cd0eb3d"
+      "url": "https://zenodo.org/records/24976548/files/afdb_homodimers.parquet?download=1",
+      "size": 8590341,
+      "sha256": "eea8bd3a7f2594aa63bef679d4ad17a34156e177d03f24ebdd833df627b15b87"
     },
     {
       "name": "swissprot.parquet",
-      "url": "https://zenodo.org/records/23898582/files/swissprot.parquet?download=1",
-      "size": 16524997,
-      "sha256": "62ece049e7df37b4a6bc5973cc153eeb5abc81cc45a4daac323f3e9bb64e22e9"
+      "url": "https://zenodo.org/records/24976548/files/swissprot.parquet?download=1",
+      "size": 16527110,
+      "sha256": "4b52484c8c09f085c1cf4ca4490af94a05088b9639da7cdcbeae9da594bc1b73"
     }
   ]
 }
