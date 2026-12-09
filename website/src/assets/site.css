@@ -2668,3 +2668,239 @@ code .nw {
   color: var(--ink);
   border-color: var(--accent);
 }
+
+/* ---------- Explainer figures (docs/how-it-works.md, assets/explainer.js) ---------- */
+
+:root {
+  --xf-miss: #e0508c;
+}
+
+:root[data-theme="light"] {
+  --xf-miss: #b02a66;
+}
+
+.xfig {
+  margin: 1.8em 0;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.xfig figcaption {
+  margin-top: 8px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.xf-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 640px;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+.xf-t {
+  font: 15px var(--sans);
+  fill: var(--ink);
+}
+
+.xf-small {
+  font-size: 13px;
+}
+
+.xf-mono {
+  font-family: var(--mono);
+}
+
+.xf-it {
+  font-style: italic;
+  font-size: 17px;
+}
+
+.xf-mute {
+  fill: var(--ink-3);
+}
+
+.xf-acc {
+  fill: var(--accent-ink);
+}
+
+.xf-atom {
+  fill: var(--bg-3);
+  stroke: var(--line-2);
+}
+
+.xf-grown {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.2;
+}
+
+.xf-grown--i {
+  stroke: var(--ink-2);
+}
+
+.xf-grown--j {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.xf-grown--dash {
+  stroke-dasharray: 5 5;
+}
+
+.xf-grown--table {
+  fill: none;
+  stroke: var(--xf-miss);
+  stroke-width: 1.6;
+  stroke-dasharray: 6 5;
+}
+
+.xf-probe {
+  fill: rgba(143, 189, 230, 0.14);
+  stroke: var(--note-info);
+  stroke-width: 1.2;
+}
+
+.xf-dot {
+  fill: var(--ink);
+}
+
+.xf-dim {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.xf-dir {
+  stroke: var(--ink);
+  stroke-width: 1.6;
+}
+
+.xf-head {
+  fill: var(--ink);
+}
+
+.xf-angle {
+  fill: none;
+  stroke: var(--accent-ink);
+  stroke-width: 1.6;
+}
+
+.xf-pt {
+  fill: var(--bg-2);
+  stroke: var(--ink-2);
+  stroke-width: 1.3;
+}
+
+.xf-pt--in {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+
+.xf-ring {
+  fill: none;
+  stroke-width: 2.2;
+}
+
+.xf-ring--miss {
+  stroke: var(--xf-miss);
+}
+
+.xf-ring--test {
+  stroke: var(--accent);
+}
+
+.xf-capwedge,
+.xf-cell {
+  fill: var(--accent);
+  opacity: 0.13;
+}
+
+.xf-caparc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 9;
+  opacity: 0.45;
+}
+
+.xf-band {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 16;
+  stroke-linecap: round;
+  opacity: 0.4;
+}
+
+.xf-cellline {
+  stroke: var(--line-2);
+  stroke-width: 0.8;
+}
+
+.xf-slice {
+  fill: var(--bg-3);
+  fill-opacity: 0.6;
+  stroke: var(--ink-3);
+  stroke-width: 1;
+}
+
+.xf-arc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+
+.xf-bit {
+  fill: var(--bg);
+  stroke: var(--line-2);
+}
+
+.xf-b1 {
+  fill: rgba(247, 164, 29, 0.16);
+  stroke: var(--accent);
+}
+
+.xf-bm {
+  fill: var(--bg-3);
+  stroke: var(--ink-2);
+}
+
+.xf-on {
+  fill: var(--ink);
+}
+
+.xf-off {
+  fill: var(--ink-3);
+}
+
+.xf-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+  margin-bottom: 10px;
+}
+
+.xf-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 11.5px var(--mono);
+  color: var(--ink-2);
+}
+
+.xf-range input {
+  width: 150px;
+  accent-color: var(--accent);
+}
+
+.xf-stats {
+  margin: 6px 0 0 !important;
+  font: 12.5px var(--mono);
+  color: var(--ink);
+  text-align: center;
+}
