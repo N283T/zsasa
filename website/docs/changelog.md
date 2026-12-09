@@ -14,6 +14,7 @@ All notable changes to zsasa. See [GitHub Releases](https://github.com/N283T/zsa
 
 ### Documentation
 
+- **Option names no longer break across lines.** Inline code in the docs broke after any character, so tables squeezed columns such as the option names of Commands & Options to a few characters, and names like `--n-points` were also split after their hyphens. Words in inline code now stay on one line and wrap only at spaces; a word longer than 32 characters can still break, so it fits a phone screen.
 - **SASA explorer data from `zsasa` 0.15.0.** The tables behind the SASA explorer were computed again with `zsasa` 0.15.0 in the bitmask filter mode, which returns the areas of plain Shrake-Rupley; the earlier tables came from the bitmask table mode of 0.13.0, about 0.7% below plain SR in total SASA. The explorer reads them from the v0.15.0 benchmark archive, [10.5281/zenodo.24976548](https://doi.org/10.5281/zenodo.24976548).
 - **Zenodo DOI.** Releases from v0.15.0 on are archived on Zenodo. The README, the Citation page and `CITATION.cff` give the DOI that resolves to the latest release, [10.5281/zenodo.24925700](https://doi.org/10.5281/zenodo.24925700); each release has its own DOI on that page.
 
