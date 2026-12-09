@@ -178,19 +178,17 @@ For detailed accuracy analysis, see [SASA Validation](../benchmarks/validation.m
 
 ### Experimental Bias Correction
 
-`table` mode also provides an opt-in experimental correction for workflows where the mean total-SASA offset matters:
+:::warning[Planned for removal]
+The bias correction is planned for removal in a future release, after a release in which it is deprecated. It was a way to reduce the offset of `table` mode before `filter` mode existed. `filter` mode returns the areas of standard SR, without any offset, in about the same time, so use `--bitmask=filter` (`bitmask="filter"` in Python) instead.
+:::
 
-```bash
-zsasa traj --bitmask=table --bitmask-correction trajectory.xtc topology.pdb
-```
-
-The correction adjusts each atom's bitmask exposed fraction with a boundary-weighted term:
+`table` mode provides an opt-in experimental correction of its mean total-SASA offset (`--bitmask-correction`, `bitmask_correction=True` in Python). The correction adjusts each atom's bitmask exposed fraction with a boundary-weighted term:
 
 ```text
 f_corrected = f + coeff × f × (1 - f)
 ```
 
-This leaves fully buried (`f = 0`) and fully exposed (`f = 1`) atoms unchanged, while lifting partially exposed atoms where LUT direction/angle quantization most often over-occludes surface points. The default coefficient is conservative (`0.020`) and can be overridden with `--bitmask-correction-coeff=V`. Treat this as an experimental bias-mitigation mode, not as a replacement for exact SR when maximum numerical agreement is required.
+This leaves fully buried (`f = 0`) and fully exposed (`f = 1`) atoms unchanged, while lifting partially exposed atoms where LUT direction/angle quantization most often over-occludes surface points. The default coefficient is conservative (`0.020`) and can be overridden with `--bitmask-correction-coeff=V`. It lowers the mean offset but does not remove the error of individual atoms.
 
 
 ### Trajectory LUT Reuse Modes
@@ -217,7 +215,7 @@ zsasa traj --bitmask=table --bitmask-lut-mode=cycle trajectory.xtc topology.pdb
 
 - **SR algorithm only** — not available for Lee-Richards
 - **Supported n_points**: 1–1024
-- **Correction mode**: requires `--bitmask=table` and is disabled by default
+- **Correction mode**: requires `--bitmask=table`, is disabled by default and is planned for removal
 - **Trajectory LUT modes**: `single` is the default; `per-frame` and `cycle` require `--bitmask=table`
 - Lahuta's bitmask mode supports 64, 128 and 256 points; zsasa supports any value in range
 
@@ -244,9 +242,6 @@ zsasa calc --bitmask=table --n-points=128 structure.cif output.json
 # Trajectory with the filter mode
 zsasa traj --bitmask=filter --n-points=128 trajectory.xtc topology.pdb
 
-# Trajectory with experimental bitmask bias correction
-zsasa traj --bitmask=table --bitmask-correction trajectory.xtc topology.pdb
-
 # Trajectory with rotated LUT cycling
 zsasa traj --bitmask=table --bitmask-lut-mode=cycle trajectory.xtc topology.pdb
 
@@ -265,15 +260,6 @@ result = calculate_sasa(coords, radii, n_points=128, bitmask="filter")
 
 # The table for every test point
 result = calculate_sasa(coords, radii, n_points=128, bitmask="table")
-
-# Experimental correction
-result = calculate_sasa(
-    coords,
-    radii,
-    n_points=128,
-    bitmask="table",
-    bitmask_correction=True,
-)
 
 # Batch (trajectory)
 from zsasa import calculate_sasa_batch

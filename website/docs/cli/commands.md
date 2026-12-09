@@ -130,8 +130,8 @@ The three commands share most of their options but not all of them. The **Comman
 | `--bitmask=MODE` | Use the [bitmask lookup table](../guide/algorithms.mdx#bitmask-lut-optimization) (SR only, n_points 1-1024). `table`: the table decides every test point, fastest and approximate. `filter`: the table decides the test points it can decide without rounding and the distance test the rest, which gives [the results of plain SR](../guide/algorithms.mdx#table-and-filter-modes) in less time. A mode is required | off | calc, batch, traj |
 | `--use-bitmask` | Same as `--bitmask=table` (the older spelling) | off | calc, batch, traj |
 | `--bitmask-lut-mode=MODE` | Bitmask LUT reuse mode: `single`, `per-frame`, or `cycle`; non-default modes require `--bitmask=table` | `single` | traj |
-| `--bitmask-correction` | Experimental exposed-fraction correction for bitmask quantization bias; requires `--bitmask=table` | off | calc, batch, traj |
-| `--bitmask-correction-coeff=V` | Override the experimental correction coefficient | `0.020` | calc, batch, traj |
+| `--bitmask-correction` | Experimental exposed-fraction correction for bitmask quantization bias; requires `--bitmask=table`. Planned for removal; use `--bitmask=filter` for the areas of standard SR | off | calc, batch, traj |
+| `--bitmask-correction-coeff=V` | Override the experimental correction coefficient; planned for removal with `--bitmask-correction` | `0.020` | calc, batch, traj |
 | `--adaptive-sr` | Experimental two-stage bitmask SR; requires `--bitmask=table` and `--algorithm=sr` | off | batch |
 | `--coarse-points=N` | Coarse adaptive SR test points (bitmask range 1-1024) | `64` | batch |
 | `--fine-points=N` | Fine adaptive SR test points; defaults to explicit `--n-points`, otherwise 256 | `256` | batch |

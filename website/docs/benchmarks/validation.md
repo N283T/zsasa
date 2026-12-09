@@ -32,7 +32,7 @@ The CLI differs from MDTraj by a nearly constant −0.17% to −0.20%. That offs
 
 <div data-chart="validation/md-bitmask"></div>
 
-On this explicit-hydrogen trajectory the table mode is about 1.9% below the standard mode, a larger offset than for static structures. The filter mode has no offset, frame by frame. An experimental bias-correction option of the table mode removes most of the offset; it may change or be removed in a later release.
+On this explicit-hydrogen trajectory the table mode is about 1.9% below the standard mode, a larger offset than for static structures. The filter mode has no offset, frame by frame. An experimental bias-correction option of the table mode removes most of the offset. It is planned for removal: the filter mode gives the areas without the offset.
 
 <div data-table="validation/md-summary"></div>
 

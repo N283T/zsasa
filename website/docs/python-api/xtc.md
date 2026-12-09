@@ -159,8 +159,8 @@ def compute_sasa_trajectory(
 | `stop` | `int \| None` | `None` | Stop before this frame (non-negative; None = all) |
 | `step` | `int` | `1` | Process every Nth frame (positive) |
 | `use_bitmask` | `bool` | `False` | Same as `bitmask="table"` (the older spelling); cannot be combined with `bitmask="filter"` |
-| `bitmask_correction` | `bool` | `False` | Experimental exposed-fraction correction for bitmask quantization bias; requires `bitmask="table"` |
-| `bitmask_correction_coeff` | `float \| None` | `None` | Override the experimental correction coefficient (`None` uses library default) |
+| `bitmask_correction` | `bool` | `False` | Experimental exposed-fraction correction for bitmask quantization bias; requires `bitmask="table"`. Planned for removal; use `bitmask="filter"` for the areas of standard SR |
+| `bitmask_correction_coeff` | `float \| None` | `None` | Override the experimental correction coefficient (`None` uses library default); planned for removal with `bitmask_correction` |
 | `bitmask` | `"table"`, `"filter"` or `None` | `None` | Use the [bitmask lookup table](../guide/algorithms.mdx#bitmask-lut-optimization) (SR only, n_points must be 1..1024). `"table"`: the table decides every test point, fastest and approximate. `"filter"`: the areas of plain SR in less time |
 
 **Returns:** `TrajectorySasaResult`
