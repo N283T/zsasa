@@ -2830,7 +2830,6 @@ code .nw {
 .xf-band {
   fill: none;
   stroke: var(--accent);
-  stroke-width: 16;
   stroke-linecap: round;
   opacity: 0.4;
 }
@@ -2903,4 +2902,116 @@ code .nw {
   font: 12.5px var(--mono);
   color: var(--ink);
   text-align: center;
+}
+
+/* Mode cards at the top of docs/how-it-works.md. */
+
+.xcards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 1.6em 0;
+}
+
+.xcard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px 14px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--ink);
+  text-decoration: none !important;
+  transition: border-color 0.15s, transform 0.15s;
+}
+
+.xcard:hover {
+  border-color: var(--ink-3);
+  transform: translateY(-2px);
+}
+
+.xcard--pick {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 24px var(--glow);
+}
+
+.xcard--pick:hover {
+  border-color: var(--accent);
+}
+
+.xcard__fig {
+  display: block;
+  margin: 0 -4px 4px;
+}
+
+.xcard__k {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 13px var(--mono);
+  color: var(--accent-ink);
+}
+
+.xcard__k code {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.xcard__tag {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 2px 7px;
+  font: 600 10px var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.xcard__h {
+  font: 600 15px/1.3 var(--display);
+}
+
+.xcard__p {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.xf-mini {
+  max-width: none;
+  overflow: hidden;
+}
+
+@media (max-width: 720px) {
+  .xcards {
+    grid-template-columns: 1fr;
+  }
+
+  .xcard {
+    display: grid;
+    grid-template-columns: 120px 1fr;
+    column-gap: 12px;
+    align-content: start;
+  }
+
+  .xcard__fig {
+    grid-row: 1 / span 3;
+    margin: 0;
+  }
+
+  .xcard__k {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .xcard__tag {
+    position: static;
+  }
 }

@@ -231,12 +231,104 @@
     text(s, bx + n * bw + 12, by + 5 * (bh + 9) + 16, `popcount = ${vis2.reduce((a, b) => a + b, 0)}`, "xf-t xf-mono xf-small", "start");
   }
 
-  // ---------- Table and filter modes (interactive) ----------
+  // ---------- Table and filter modes ----------
+  // One atom i, one neighbor j, drawn as one mode sees it. Shared by the
+  // interactive figure and the three overview cards.
+  const CELLS = 16; // direction cells around the circle (planar stand-in for the octahedral grid)
+  const BINS = 12; // bins of t over [-1, 1]
+  const RJ = 2.95;
+  const CELL_W = TAU / CELLS;
+  const binOf = (t) => Math.min(BINS - 1, Math.max(0, Math.floor(((t + 1) / 2) * BINS)));
+  const binLo = (b) => -1 + (2 * b) / BINS;
+  const binHi = (b) => -1 + (2 * (b + 1)) / BINS;
+  // The direction slider spans two cells around the cell boundary at 1.5 cells.
+  const dirOf = (u) => CELL_W * (0.6 + 1.8 * u);
+
+  function drawScene(s, o) {
+    const { mode, cx, cy, k, n, pr, labels } = o;
+    const aj = dirOf(o.dir);
+    const d = o.dist;
+    const jx = d * Math.cos(aj), jy = d * Math.sin(aj);
+    const t = capT(RI, RJ, d);
+    const cell = Math.floor(aj / CELL_W);
+    const ac = (cell + 0.5) * CELL_W; // cell center
+    const b = binOf(t);
+    // Table: the neighbor moved to the cell center, with the cap of the bin center.
+    const tc = (binLo(b) + binHi(b)) / 2;
+    const dc = distForT(RI, RJ, tc);
+    const alphaC = Math.acos(Math.max(-1, Math.min(1, tc)));
+    // Filter: inner = buried for every direction in the cell and every t in the bin.
+    const half = CELL_W / 2;
+    const aMin = Math.acos(Math.min(1, binHi(b)));
+    const aMax = Math.acos(Math.max(-1, binLo(b)));
+    const R = RI * k;
+
+    if (labels) {
+      for (let c = 0; c < CELLS; c++) {
+        const a = c * CELL_W;
+        el("line", { x1: cx, y1: cy, x2: cx + (R + 34) * Math.cos(a), y2: cy - (R + 34) * Math.sin(a), class: "xf-cellline" }, s);
+      }
+    }
+    if (mode !== "standard") {
+      el("path", { d: wedge(cx, cy, R + (labels ? 150 : 2.2 * RJ * k), cell * CELL_W, (cell + 1) * CELL_W), class: "xf-cell" }, s);
+      if (labels) text(s, cx + R * 0.6 * Math.cos(ac), cy - R * 0.6 * Math.sin(ac) + 4, "cell", "xf-t xf-small xf-mute");
+    }
+
+    const inCap = d < RI + RJ;
+    if (mode === "filter" && inCap) {
+      // The uncertain band, outer minus inner, on both edges of the cap.
+      const lo = Math.max(0, aMin - half), hi = aMax + half;
+      for (const sgn of [-1, 1]) {
+        const a0 = ac + sgn * lo, a1 = ac + sgn * hi;
+        el("path", { d: arcPath(cx, cy, R, Math.min(a0, a1), Math.max(a0, a1)), class: "xf-band", "stroke-width": pr * 3.6 }, s);
+      }
+    }
+
+    el("circle", { cx, cy, r: R, class: "xf-grown xf-grown--i" }, s);
+    el("circle", { cx: cx + jx * k, cy: cy - jy * k, r: RJ * k, class: "xf-grown xf-grown--j" }, s);
+    el("circle", { cx: cx + jx * k, cy: cy - jy * k, r: pr * 0.7, class: "xf-dot" }, s);
+    text(s, cx + jx * k + pr * 2.2, cy - jy * k + 5, "j", "xf-t xf-it", "start");
+    el("circle", { cx, cy, r: pr * 0.7, class: "xf-dot" }, s);
+    text(s, cx - pr * 2.2, cy + 5, "i", "xf-t xf-it", "end");
+    if (mode === "table" && inCap) {
+      const qx = dc * Math.cos(ac), qy = dc * Math.sin(ac);
+      el("circle", { cx: cx + qx * k, cy: cy - qy * k, r: RJ * k, class: "xf-grown xf-grown--table" }, s);
+    }
+
+    const r = { exposed: 0, exposedStd: 0, tests: 0, wrong: 0 };
+    for (const a of ring(n, 0.03)) {
+      const truth = buried(a, RI, jx, jy, RJ);
+      if (!truth) r.exposedStd++;
+      let res = truth, ring2 = null;
+      const th = angDiff(a, ac);
+      if (mode === "standard") {
+        r.tests++;
+      } else if (mode === "table") {
+        res = inCap && th < alphaC;
+        if (res !== truth) { r.wrong++; ring2 = "xf-ring xf-ring--miss"; }
+      } else {
+        const inner = inCap && th + half < aMin;
+        const outer = inCap && th - half < aMax;
+        if (!inner && outer) { r.tests++; ring2 = "xf-ring xf-ring--test"; }
+      }
+      if (!res) r.exposed++;
+      const px = cx + R * Math.cos(a), py = cy - R * Math.sin(a);
+      if (ring2) el("circle", { cx: px, cy: py, r: pr * 1.8, class: ring2 }, s);
+      el("circle", { cx: px, cy: py, r: pr, class: res ? "xf-pt xf-pt--in" : "xf-pt" }, s);
+    }
+    return r;
+  }
+
+  // Overview cards: the same atom and neighbor in each mode.
+  function miniScene(slot) {
+    const mode = slot.dataset.xmini;
+    const s = el("svg", { viewBox: "0 0 240 200", class: "xf-svg xf-mini", role: "img", "aria-label": `Test points of atom i in the ${mode} mode` });
+    slot.appendChild(s);
+    drawScene(s, { mode, dir: 0.27, dist: 3.9, cx: 92, cy: 112, k: 21, n: 32, pr: 4.2, labels: false });
+  }
+
   function figModes(fig) {
     const N = 48;
-    const CELLS = 16; // direction cells around the circle (planar stand-in for the octahedral grid)
-    const BINS = 12; // bins of t over [-1, 1]
-    const Rj = 2.95;
     const state = { mode: "table", dir: 0.27, dist: 3.9 };
 
     const panel = document.createElement("div");
@@ -256,93 +348,16 @@
     stats.className = "xf-stats";
     stats.setAttribute("aria-live", "polite");
     fig.insertBefore(stats, s.nextSibling);
-
-    const cellW = TAU / CELLS;
-    // The direction slider spans two cells around the cell boundary at 1.5 cells.
-    const dirOf = (u) => cellW * (0.6 + 1.8 * u);
     panel.querySelector('[data-k="dir"]').value = state.dir;
     panel.querySelector('[data-k="dist"]').value = state.dist;
 
-    const k = 36, cx = 190, cy = 170;
-    const binOf = (t) => Math.min(BINS - 1, Math.max(0, Math.floor(((t + 1) / 2) * BINS)));
-    const binT = (b) => -1 + (2 * (b + 0.5)) / BINS;
-    const binLo = (b) => -1 + (2 * b) / BINS;
-    const binHi = (b) => -1 + (2 * (b + 1)) / BINS;
-
     function draw() {
       while (s.firstChild) s.removeChild(s.firstChild);
-      const aj = dirOf(state.dir);
-      const d = state.dist;
-      const jx = d * Math.cos(aj), jy = d * Math.sin(aj);
-      const t = capT(RI, Rj, d);
-      const cell = Math.floor(aj / cellW);
-      const ac = (cell + 0.5) * cellW; // cell center
-      const b = binOf(t);
-      // Table: neighbor moved to the cell center with the cap of the bin center.
-      const tc = binT(b);
-      const dc = distForT(RI, Rj, tc);
-      const alphaC = Math.acos(Math.max(-1, Math.min(1, tc)));
-      // Filter bounds: inner = buried for every direction in the cell and every t in the bin.
-      const half = cellW / 2;
-      const aMin = Math.acos(Math.min(1, binHi(b)));
-      const aMax = Math.acos(Math.max(-1, binLo(b)));
+      const r = drawScene(s, { ...state, cx: 190, cy: 170, k: 36, n: N, pr: 4.4, labels: true });
 
-      // Cell boundaries and the cell of j
-      for (let c = 0; c < CELLS; c++) {
-        const a = c * cellW;
-        el("line", { x1: cx, y1: cy, x2: cx + (RI * k + 34) * Math.cos(a), y2: cy - (RI * k + 34) * Math.sin(a), class: "xf-cellline" }, s);
-      }
-      el("path", { d: wedge(cx, cy, RI * k + 150, cell * cellW, (cell + 1) * cellW), class: "xf-cell" }, s);
-      text(s, cx + RI * k * 0.6 * Math.cos(ac), cy - RI * k * 0.6 * Math.sin(ac) + 4, "cell", "xf-t xf-small xf-mute");
-
-      const inCap = !(d >= RI + Rj);
-      if (state.mode === "filter" && inCap) {
-        // The uncertain band: outer minus inner, on both edges of the cap.
-        const lo = Math.max(0, aMin - half), hi = aMax + half;
-        for (const sgn of [-1, 1]) {
-          const a0 = ac + sgn * lo, a1 = ac + sgn * hi;
-          el("path", { d: arcPath(cx, cy, RI * k, Math.min(a0, a1), Math.max(a0, a1)), class: "xf-band" }, s);
-        }
-      }
-
-      el("circle", { cx, cy, r: RI * k, class: "xf-grown xf-grown--i" }, s);
-      el("circle", { cx: cx + jx * k, cy: cy - jy * k, r: Rj * k, class: "xf-grown xf-grown--j" }, s);
-      el("circle", { cx: cx + jx * k, cy: cy - jy * k, r: 3.2, class: "xf-dot" }, s);
-      text(s, cx + jx * k + 10, cy - jy * k + 5, "j", "xf-t xf-it", "start");
-      el("circle", { cx, cy, r: 3.2, class: "xf-dot" }, s);
-      text(s, cx - 10, cy + 5, "i", "xf-t xf-it", "end");
-      if (state.mode === "table" && inCap) {
-        const qx = dc * Math.cos(ac), qy = dc * Math.sin(ac);
-        el("circle", { cx: cx + qx * k, cy: cy - qy * k, r: Rj * k, class: "xf-grown xf-grown--table" }, s);
-      }
-
-      let exposed = 0, exposedStd = 0, tests = 0, wrong = 0;
-      for (const a of ring(N, 0.03)) {
-        const truth = buried(a, RI, jx, jy, Rj);
-        if (!truth) exposedStd++;
-        let res = truth, cls = "xf-pt", ring2 = null;
-        const th = angDiff(a, ac);
-        if (state.mode === "standard") {
-          tests++;
-        } else if (state.mode === "table") {
-          res = inCap && th < alphaC;
-          if (res !== truth) { wrong++; ring2 = "xf-ring xf-ring--miss"; }
-        } else {
-          const inner = inCap && th + half < aMin;
-          const outer = inCap && th - half < aMax;
-          if (!inner && outer) { tests++; ring2 = "xf-ring xf-ring--test"; }
-        }
-        if (!res) exposed++;
-        if (res) cls += " xf-pt--in";
-        const px = cx + RI * k * Math.cos(a), py = cy - RI * k * Math.sin(a);
-        if (ring2) el("circle", { cx: px, cy: py, r: 8, class: ring2 }, s);
-        el("circle", { cx: px, cy: py, r: 4.4, class: cls }, s);
-      }
-
-      // Legend
       const lx = 520;
       let ly = 40;
-      const item = (draw, label) => { draw(lx, ly); text(s, lx + 16, ly + 5, label, "xf-t xf-small", "start"); ly += 24; };
+      const item = (mark, label) => { mark(lx, ly); text(s, lx + 16, ly + 5, label, "xf-t xf-small", "start"); ly += 24; };
       item((x, y) => el("circle", { cx: x, cy: y, r: 5, class: "xf-pt" }, s), "exposed");
       item((x, y) => el("circle", { cx: x, cy: y, r: 5, class: "xf-pt xf-pt--in" }, s), "buried");
       if (state.mode === "table") {
@@ -351,13 +366,13 @@
       }
       if (state.mode === "filter") {
         item((x, y) => el("circle", { cx: x, cy: y, r: 8, class: "xf-ring xf-ring--test" }, s), "distance test");
-        item((x, y) => el("line", { x1: x - 8, y1: y, x2: x + 8, y2: y, class: "xf-band" }, s), "outer − inner");
+        item((x, y) => el("line", { x1: x - 8, y1: y, x2: x + 8, y2: y, class: "xf-band", "stroke-width": 16 }, s), "outer − inner");
       }
 
       const msg = {
-        standard: `${N} distance tests. Exposed points: ${exposed} of ${N}.`,
-        table: `0 distance tests. Exposed points: ${exposed} of ${N}; standard SR: ${exposedStd}. ${wrong} point${wrong === 1 ? "" : "s"} on the wrong side.`,
-        filter: `${tests} distance test${tests === 1 ? "" : "s"} instead of ${N}. Exposed points: ${exposed} of ${N}; standard SR: ${exposedStd}.`,
+        standard: `${N} distance tests. Exposed points: ${r.exposed} of ${N}.`,
+        table: `0 distance tests. Exposed points: ${r.exposed} of ${N}; standard SR: ${r.exposedStd}. ${r.wrong} point${r.wrong === 1 ? "" : "s"} on the wrong side.`,
+        filter: `${r.tests} distance test${r.tests === 1 ? "" : "s"} instead of ${N}. Exposed points: ${r.exposed} of ${N}; standard SR: ${r.exposedStd}.`,
       };
       stats.textContent = msg[state.mode];
       panel.querySelectorAll("[data-m]").forEach((btn) => btn.setAttribute("aria-pressed", String(btn.dataset.m === state.mode)));
@@ -379,4 +394,5 @@
     const f = FIGS[fig.dataset.xfig];
     if (f) f(fig);
   });
+  document.querySelectorAll("[data-xmini]").forEach(miniScene);
 })();

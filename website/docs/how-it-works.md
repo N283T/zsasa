@@ -1,105 +1,82 @@
 ---
-description: "How zsasa computes solvent accessible surface area: Shrake-Rupley test points, Lee-Richards slices, and the bitmask lookup table in its table and filter modes, with figures."
+description: "How zsasa computes solvent accessible surface area: Shrake-Rupley test points and the bitmask lookup table in its table and filter modes, with figures. Lee-Richards at the end."
 ---
 
 # How zsasa computes SASA
 
-This page explains, with figures, how `zsasa` arrives at a surface area: the Shrake–Rupley and Lee–Richards algorithms, and the bitmask lookup table that makes Shrake–Rupley about four times faster in batch and trajectory work. In its filter mode the table gives exactly the areas of the calculation without it. The options themselves are listed on the [Algorithms](guide/algorithms.mdx) page.
+`zsasa` computes SASA with the Shrake–Rupley algorithm by default, in one of three modes. All three start from the same test points on each atom; they differ in how they decide which points a neighbor buries.
 
-<nav class="jump" aria-label="On this page">
-<a href="#the-solvent-accessible-surface">The surface</a>
-<a href="#shrake-rupley-test-points">Shrake–Rupley</a>
-<a href="#lee-richards-slices">Lee–Richards</a>
-<a href="#the-bitmask-lookup-table">Bitmask table</a>
-<a href="#table-mode-and-filter-mode">Table and filter</a>
-<a href="#speed-and-accuracy">Speed and accuracy</a>
-</nav>
+<div class="xcards">
+<a class="xcard" href="#shrake-rupley-test-points"><span class="xcard__fig" data-xmini="standard"></span><span class="xcard__k">Standard</span><span class="xcard__h">A distance test for every point</span><span class="xcard__p">The reference result. The default.</span></a>
+<a class="xcard" href="#table-mode"><span class="xcard__fig" data-xmini="table"></span><span class="xcard__k"><code>--bitmask=table</code></span><span class="xcard__h">One precomputed mask per neighbor</span><span class="xcard__p">Fastest, but about 0.7% less area.</span></a>
+<a class="xcard xcard--pick" href="#filter-mode"><span class="xcard__fig" data-xmini="filter"></span><span class="xcard__k"><code>--bitmask=filter</code><span class="xcard__tag">recommended</span></span><span class="xcard__h">Two masks; test only the edge</span><span class="xcard__p">The standard result, 3.6–3.8× faster in batch and MD.</span></a>
+</div>
+
+The options are listed on the [Algorithms](guide/algorithms.mdx) page.
 
 ## The solvent accessible surface
 
-A water molecule is modelled as a sphere of radius 1.4 Å, the probe. Roll it over the atoms of a molecule, which are spheres of their van der Waals radii, and its center traces the solvent accessible surface (SAS). An equivalent picture is to grow every atom by the probe radius, to *r* + 1.4 Å: the SAS is the part of each grown sphere that lies outside all the others. The area of that part, summed over the atoms, is the SASA.
-
-The atom radii come from a classifier, which assigns a radius to each atom from its residue and atom names (see [Classifiers](guide/classifiers.mdx)). Everything below works on the grown spheres.
+Water is modelled as a probe sphere of radius 1.4 Å. Grow every atom by the probe radius, to *r* + 1.4 Å: the solvent accessible surface is the part of each grown sphere that lies outside all the others, and SASA is its area. The atom radii come from a [classifier](guide/classifiers.mdx).
 
 ## Shrake–Rupley: test points {#shrake-rupley-test-points}
 
-Shrake and Rupley (1973) place a fixed set of test points, evenly spread over a unit sphere, on every grown atom. A point is buried if it lies inside the grown sphere of any neighbor, and exposed otherwise. The exposed area of the atom is its sphere area times the exposed fraction of the points:
+Shrake and Rupley (1973) place a fixed set of evenly spread test points on every grown atom. A point inside the grown sphere of a neighbor is buried; the exposed area of the atom is its sphere area times the fraction of points left:
 
 ```text
 SASA(i) = 4π (rᵢ + 1.4)² × exposed points / all points
 ```
 
-<figure class="xfig" data-xfig="sr"><figcaption>Atom <em>i</em> grown by the probe radius carries the test points (here 36, in one plane). The points inside the grown sphere of the neighbor <em>j</em> are buried (filled); the others are exposed (open).</figcaption></figure>
+<figure class="xfig" data-xfig="sr"><figcaption>Atom <em>i</em> with its test points (36, in one plane). The points inside the grown sphere of the neighbor <em>j</em> are buried (filled).</figcaption></figure>
 
-`zsasa` spreads the points with the golden-section spiral used by FreeSASA, 100 by default (`--n-points`). Only atoms closer than the sum of the two grown radii can bury a point, so a cell grid first finds these neighbors. For each atom, the plain calculation then tests every point against the neighbors with a distance comparison. With 128 points and 30 neighbors that is up to 3,840 tests per atom, and it is this loop that the bitmask table replaces.
-
-The sampling causes a small error that shrinks as the number of points grows; at the default 100 points the totals of the bundled examples are within 0.9% of the converged value (see [Accuracy](guide/algorithms.mdx#accuracy)).
-
-## Lee–Richards: slices {#lee-richards-slices}
-
-Lee and Richards (1971) cut each grown atom into thin parallel slices. In a slice, every atom that reaches the plane is a circle, and the exposed part of the atom's circle is a set of arcs that can be computed exactly. The arc lengths times the slice thickness, summed over the slices, give the area.
-
-<figure class="xfig" data-xfig="lr"><figcaption>One slice through a group of atoms. Each grown atom that the plane cuts is a circle; the arcs outside all other circles (orange) are the exposed parts.</figcaption></figure>
-
-The thickness of the slices (`--n-slices`, 20 per atom by default) is the only approximation. Lee–Richards is about five times slower than Shrake–Rupley in `zsasa` and has no table mode.
+`zsasa` uses the golden-section spiral of FreeSASA, 100 points by default (`--n-points`), and a cell grid to find the neighbors. The plain calculation tests every point against every neighbor: with 128 points and 30 neighbors, up to 3,840 distance tests per atom. The bitmask table replaces this loop.
 
 ## The bitmask lookup table
 
-The shape of what a neighbor buries is always the same: a cap of the sphere around the direction of the neighbor. Two numbers fix it:
-
-- the **direction** from *i* to *j*, and
-- the **opening** of the cap, the angle α between that direction and the edge of the cap. It follows from the two grown radii and the distance *d* between the atoms (law of cosines), and the table uses its cosine *t*:
+What a neighbor buries is always a cap around its direction. Two numbers fix the cap: the **direction** from *i* to *j*, and its **opening** α, which follows from the two grown radii and the distance *d*:
 
 ```text
 t = cos α = (Rᵢ² + d² − Rⱼ²) / (2 Rᵢ d)
 ```
 
-<figure class="xfig" data-xfig="cap"><figcaption>The test points that <em>j</em> buries form a cap around the direction of <em>j</em>. Its opening α depends only on the two radii and the distance.</figcaption></figure>
+<figure class="xfig" data-xfig="cap"><figcaption>The points that <em>j</em> buries form a cap around its direction, with opening α.</figcaption></figure>
 
-Every atom carries the same arrangement of test points. A neighbor with the same direction and the same *t* therefore always buries the same points, whatever the atom. This allows the work to be done in advance: divide the directions into cells and *t* into bins, and store for each pair of cell and bin the set of buried points as a string of bits, one bit per point.
+Every atom carries the same test points, so the same direction and *t* always bury the same points. The work can be done in advance: divide the directions into cells and *t* into bins, and store for each cell and bin the buried points as bits.
 
-<figure class="xfig" data-xfig="table"><figcaption>The table holds one mask per direction cell and <em>t</em> bin (a few shown, in one plane). The table mode of <code>zsasa</code> divides the directions into 24 × 24 cells on an octahedral map of the sphere and <em>t</em> into 256 bins.</figcaption></figure>
+<figure class="xfig" data-xfig="table"><figcaption>One mask per direction cell and <em>t</em> bin (a few shown, in one plane). The table mode of <code>zsasa</code> uses 24 × 24 cells on an octahedral map of the sphere and 256 bins.</figcaption></figure>
 
-At run time each atom starts with all bits set (all points visible). For each neighbor, the cell and the bin are found with a few arithmetic operations, and the neighbor's mask clears its points:
+At run time each neighbor looks up its mask and clears its points, one AND per 64 points; counting the bits left gives the exposed points. This idea goes back to Le Grand and Merz (1993) and is also used by [Lahuta](https://github.com/bisejdiu/lahuta).
 
-```text
-visible &= ~mask      one AND per 64 points
-```
-
-<figure class="xfig" data-xfig="bits"><figcaption>Two neighbors clear their points from the visible bits; counting the bits left (<code>popcount</code>, one instruction per 64 bits) gives the exposed points. With 128 points a neighbor costs two 64-bit operations instead of up to 128 distance tests.</figcaption></figure>
-
-This idea goes back to Le Grand and Merz (1993) and is also used by [Lahuta](https://github.com/bisejdiu/lahuta). `zsasa` evaluates the cells and bins of four neighbors at a time with SIMD vectors.
+<figure class="xfig" data-xfig="bits"><figcaption>Two neighbors clear their points from the visible bits; <code>popcount</code> counts the rest. With 128 points a neighbor costs two 64-bit operations instead of up to 128 distance tests.</figcaption></figure>
 
 ## Table mode and filter mode
 
-The table knows the mask of a neighbor at the *center* of each cell and bin, but a real neighbor lies anywhere inside them. The two modes handle this differently.
+The table holds the mask of a neighbor at the *center* of each cell and bin; a real neighbor lies anywhere inside them.
 
-**Table mode** (`--bitmask=table`) uses the mask as it is. Points near the edge of the cap can then fall on the wrong side: the table buries a point that the real neighbor leaves exposed, or the other way round. These errors do not average out. Total SASA comes out about 0.7% low at 128 points, and the offset does not shrink with more points.
+### Table mode {#table-mode}
 
-**Filter mode** (`--bitmask=filter`) stores two masks for each cell and bin:
+`--bitmask=table` uses the mask as it is. Points near the edge of the cap can fall on the wrong side, and the errors do not average out: total SASA is about 0.7% low at 128 points, at any number of points.
 
-- the **inner** mask: points buried by *every* neighbor position and opening in the cell and bin, and
-- the **outer** mask: points buried by *at least one* of them.
+### Filter mode {#filter-mode}
 
-A point in the inner mask is buried, and a point outside the outer mask is untouched by this neighbor, both without a distance test. Only the points in between, a thin band along the edge of the cap, go through the same distance test as the plain calculation. The result is therefore exactly that of Shrake–Rupley without the table, in `f32` and in `f64`. The table resolution only changes the speed: a finer table leaves a thinner band. The filter table of `zsasa` has 40 × 40 direction cells and 64 bins up to 256 points, and 32 × 32 cells and 128 bins above.
+`--bitmask=filter` stores two masks per cell and bin: **inner**, the points buried for *every* position in the cell and bin, and **outer**, the points buried for *at least one*. Inner points are buried and points outside outer are untouched, without a distance test. Only the band in between, along the edge of the cap, goes through the distance test of the plain calculation, so the result is exactly that of standard SR, in `f32` and `f64`. A finer table only makes the band thinner: the filter table has 40 × 40 cells and 64 bins up to 256 points, 32 × 32 and 128 above.
 
-Move the neighbor in the figure below and switch between the modes.
+Move the neighbor and switch modes:
 
-<figure class="xfig xfig--live" data-xfig="modes"><figcaption>Atom <em>i</em> with 48 test points and a neighbor <em>j</em>; the shaded wedge is the direction cell that <em>j</em> falls in. <strong>Standard</strong>: every point is decided by a distance test. <strong>Table</strong>: the mask of a neighbor at the center of the cell and bin (dashed) decides every point; magenta rings mark the points it gets wrong. <strong>Filter</strong>: the table decides the points inside the inner mask and outside the outer mask; the points in the orange band go through the distance test, and the result is that of the standard mode.</figcaption></figure>
+<figure class="xfig xfig--live" data-xfig="modes"><figcaption>The shaded wedge is the cell of <em>j</em>. <strong>Table</strong>: the dashed circle is <em>j</em> as the table sees it; magenta rings mark wrong points. <strong>Filter</strong>: only the points in the orange band are tested, and the result is that of the standard mode.</figcaption></figure>
 
-The filter mode takes up to 14% longer than the table mode and returns the areas of the standard mode; it is the bitmask mode to use unless the last few percent of speed matter more than an offset of about 0.7% (about 2% on trajectories with explicit hydrogens).
+The filter mode takes up to 14% longer than the table mode. Use it unless the last few percent of speed matter more than an offset of about 0.7% (about 2% on trajectories with explicit hydrogens).
 
 ## Speed and accuracy
 
-`zsasa` 0.15.0, 128 points, `f32`, Apple M4 (10 threads), from the [Benchmarks](benchmarks/index.md) pages:
+`zsasa` 0.15.0, 128 points, `f32`, Apple M4, 10 threads ([Benchmarks](benchmarks/index.md)):
 
-| Workload | Filter mode vs standard | Table mode vs standard | Difference from standard SR |
+| Workload | Filter vs standard | Table vs standard | Area vs standard |
 |---|---:|---:|---|
-| Batch, AFDB *E. coli* and Human proteomes | 3.7–3.8× faster | 4.2× faster | filter: none; table: −0.66% median |
-| MD trajectories (3,858 to 33,377 atoms) | 3.6–3.8× faster | – | filter: none; table: about −2% |
-| Single file, 107,500 to 4.5 million atoms (100 points) | 1.2–1.9× faster | 1.1–2.0× faster | filter: none |
+| Batch, AFDB *E. coli* and Human | 3.7–3.8× faster | 4.2× faster | filter: same; table: −0.66% median |
+| MD trajectories, 3,858 to 33,377 atoms | 3.6–3.8× faster | – | filter: same; table: about −2% |
+| Single file, 0.1 to 4.5 million atoms (100 points) | 1.2–1.9× faster | 1.1–2.0× faster | filter: same |
 
-A single small structure gains little: below about 25,000 atoms one `calc` run takes as long with either bitmask mode as without. The table adds about 2 MB of memory.
+Below about 25,000 atoms a single `calc` run gains nothing. The table adds about 2 MB of memory.
 
 ```bash
 zsasa batch --bitmask=filter --n-points=128 input_dir/ output_dir/
@@ -110,6 +87,14 @@ zsasa traj --bitmask=filter --n-points=128 trajectory.xtc topology.pdb
 from zsasa import calculate_sasa
 result = calculate_sasa(coords, radii, n_points=128, bitmask="filter")
 ```
+
+## Lee–Richards: slices {#lee-richards-slices}
+
+The other algorithm (`--algorithm=lr`). Lee and Richards (1971) cut each grown atom into thin slices. In a slice every atom is a circle, and the exposed arcs of the atom's circle are computed exactly; arc length times slice thickness, summed over the slices, gives the area.
+
+<figure class="xfig" data-xfig="lr"><figcaption>One slice: the arcs outside all other circles (orange) are exposed.</figcaption></figure>
+
+The slice thickness (`--n-slices`, 20 by default) is its only approximation. It is about five times slower than Shrake–Rupley and has no bitmask mode.
 
 ## References
 
