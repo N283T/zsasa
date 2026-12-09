@@ -106,6 +106,8 @@ NAV: list[tuple[str, list]] = [
 LABELS = {"index": "Introduction"}
 
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+# Inline code words up to this length never break inside; see code_inline.
+INLINE_CODE_NOWRAP_MAX = 32
 MDX_IMPORT = re.compile(r"^import .+ from ['\"]@theme/.+['\"];?\n", re.M)
 ADMONITION = re.compile(
     r"^:::(note|tip|info|warning|caution|danger)(?:\[(.*?)\]|[ \t]+(.+?))?[ \t]*\n(.*?)\n:::[ \t]*$",
@@ -198,7 +200,21 @@ def make_markdown() -> MarkdownIt:
         token = tokens[idx]
         return render_code(token.content, (token.info.strip().split() or ["text"])[0])
 
+    def code_inline(self, tokens, idx, options, env):
+        # Browsers break lines after hyphens and, with overflow-wrap: anywhere,
+        # anywhere at all, which split option names such as `--n-points` and let
+        # tables squeeze their columns to one character. Keep each word whole and
+        # break only at spaces; a word too long for a line still wraps.
+        def word(match: re.Match[str]) -> str:
+            text = html.escape(match.group())
+            if len(match.group()) > INLINE_CODE_NOWRAP_MAX:
+                return text
+            return f'<span class="nw">{text}</span>'
+
+        return f"<code>{re.sub(r'\S+', word, tokens[idx].content)}</code>"
+
     md.add_render_rule("fence", fence)
+    md.add_render_rule("code_inline", code_inline)
     md.add_render_rule("table_open", lambda *_: '<div class="table"><table>\n')
     md.add_render_rule("table_close", lambda *_: "</table></div>\n")
     return md
@@ -468,8 +484,12 @@ class Site:
                 page.description or f"{page.title}: zsasa documentation."
             ),
             # The explorer has its own entry in the nav; every other page is under Docs.
-            "docs_current": "" if page.doc_id == "data/explorer" else ' aria-current="page"',
-            "explorer_current": ' aria-current="page"' if page.doc_id == "data/explorer" else "",
+            "docs_current": ""
+            if page.doc_id == "data/explorer"
+            else ' aria-current="page"',
+            "explorer_current": ' aria-current="page"'
+            if page.doc_id == "data/explorer"
+            else "",
             "menu_hidden": "",
         }
         values |= self.chrome(values, page.root)

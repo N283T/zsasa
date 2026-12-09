@@ -935,7 +935,11 @@ code {
   background: var(--bg-2);
   border: 1px solid var(--line);
   font-size: 0.84em;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+code .nw {
+  white-space: nowrap;
 }
 
 .code {
