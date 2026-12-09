@@ -197,20 +197,33 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
         <div data-chart="batch/bars"></div>
       </div>
     </div>
-    <div class="wrap">
+  </section>
+
+  <section class="sec">
+    <div class="wrap sec__grid">
+      <header class="sec__head">
+        <span class="tag">// 04 · Bitmask filter</span>
+        <h2>Fast and accurate, at once.</h2>
+        <p>
+          The bitmask filter mode looks up which test points each neighbor buries in a precomputed table, and runs the distance test only on the few points the table cannot decide.
+          The areas are those of standard Shrake–Rupley; the time is close to the table mode.
+        </p>
+        <a class="more" href="{{doc:how-it-works}}">How the three modes work →</a>
+      </header>
+      <div>
       <div class="xcards xcards--home">
         <a class="xcard" href="{{doc:how-it-works}}#shrake-rupley-test-points"><span class="xcard__fig" data-xmini="standard"></span><span class="xcard__k">Standard</span><span class="xcard__h">A distance test for every point</span><span class="xcard__p">The reference result. The default.</span></a>
         <a class="xcard" href="{{doc:how-it-works}}#table-mode"><span class="xcard__fig" data-xmini="table"></span><span class="xcard__k"><code>--bitmask=table</code></span><span class="xcard__h">One precomputed mask per neighbor</span><span class="xcard__p">Fastest, but about 0.7% less area.</span></a>
         <a class="xcard xcard--pick" href="{{doc:how-it-works}}#filter-mode"><span class="xcard__fig" data-xmini="filter"></span><span class="xcard__k"><code>--bitmask=filter</code><span class="xcard__tag">recommended</span></span><span class="xcard__h">Two masks; test only the edge</span><span class="xcard__p">The standard result, 3.6–3.8× faster in batch and MD.</span></a>
       </div>
-      <a class="xcards-more" href="{{doc:how-it-works}}">How the three modes work →</a>
+      </div>
     </div>
   </section>
 
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 04 · Capabilities</span>
+        <span class="tag">// 05 · Capabilities</span>
         <h2>Built for whole datasets.</h2>
         <p>The same engine handles one structure, a proteome directory, or an MD trajectory.</p>
         <a class="more" href="{{doc:guide/choosing-tool}}">Guides →</a>
@@ -253,7 +266,7 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 05 · Python ecosystem</span>
+        <span class="tag">// 06 · Python ecosystem</span>
         <h2>Works with the parser you already use.</h2>
         <p>The integration modules share a consistent interface across libraries.</p>
         <a class="more" href="{{doc:integrations/index}}">Integrations overview →</a>
@@ -271,7 +284,7 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 06 · Citation</span>
+        <span class="tag">// 07 · Citation</span>
         <h2>Cite zsasa.</h2>
         <p>If zsasa is part of your research, please cite the bioRxiv preprint.</p>
         <a class="more ext" href="https://doi.org/10.64898/2026.06.29.733683">Read the preprint</a>
@@ -297,7 +310,7 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 07 · Feedback</span>
+        <span class="tag">// 08 · Feedback</span>
         <h2>Something off? Say so.</h2>
         <p>Bugs and requests are tracked as GitHub issues, and the forms ask for what it takes to reproduce a problem. Questions go to Discussions.</p>
         <a class="more ext" href="https://github.com/N283T/zsasa/issues">Open issues</a>
