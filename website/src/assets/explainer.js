@@ -324,7 +324,18 @@
     const mode = slot.dataset.xmini;
     const s = el("svg", { viewBox: "0 0 240 200", class: "xf-svg xf-mini", role: "img", "aria-label": `Test points of atom i in the ${mode} mode` });
     slot.appendChild(s);
-    drawScene(s, { mode, dir: 0.27, dist: 3.9, cx: 92, cy: 112, k: 21, n: 32, pr: 4.2, labels: false });
+    const n = 32;
+    const r = drawScene(s, { mode, dir: 0.27, dist: 3.9, cx: 92, cy: 112, k: 21, n, pr: 4.2, labels: false });
+    // What the figure shows, in numbers, at the foot of the card.
+    const card = slot.closest(".xcard");
+    if (!card) return;
+    const stats = document.createElement("span");
+    stats.className = "xcard__s";
+    const row = (label, value, cls = "") => `<span>${label}</span><b class="${cls}">${value}</b>`;
+    stats.innerHTML =
+      row("distance tests", `${r.tests} / ${n}`) +
+      row("wrong points", String(r.wrong), r.wrong ? "is-bad" : "is-ok");
+    card.appendChild(stats);
   }
 
   function figModes(fig) {

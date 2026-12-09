@@ -3004,8 +3004,12 @@ code .nw {
   }
 
   .xcard__fig {
-    grid-row: 1 / span 3;
+    grid-row: 1 / span 4;
     margin: 0;
+  }
+
+  .xcard__s {
+    grid-column: 2;
   }
 
   .xcard__k {
@@ -3019,9 +3023,54 @@ code .nw {
 }
 
 .xcards--home {
+  height: 100%;
   margin: 0;
 }
 
-.xcards--home .xf-mini {
-  max-height: 170px;
+.xcards--home .xcard {
+  padding: 18px 18px 20px;
+}
+
+.xcards--home .xcard__fig {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  margin: 8px -4px 14px;
+}
+
+.xcards--home .xcard__h {
+  font-size: 17px;
+}
+
+.xcards--home .xcard__p {
+  font-size: 14px;
+}
+
+.xcard__s {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font: 12px var(--mono);
+  color: var(--ink-3);
+}
+
+.xcard__s b {
+  font-weight: 600;
+  color: var(--ink);
+  text-align: right;
+}
+
+.xcard__s b.is-bad {
+  color: var(--xf-miss);
+}
+
+.xcard__s b.is-ok {
+  color: var(--note-tip);
+}
+
+.xcard__p {
+  margin-bottom: 8px;
 }
