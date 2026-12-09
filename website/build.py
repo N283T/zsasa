@@ -49,6 +49,7 @@ EDIT = "https://github.com/N283T/zsasa/tree/main/website/docs"
 # Sidebar: (group label, [doc id | (label, [doc id, ...])]).
 NAV: list[tuple[str, list]] = [
     ("Start", ["index", "getting-started"]),
+    ("How it works", ["how-it-works"]),
     (
         "Guides",
         [
@@ -126,6 +127,8 @@ CHARTS_SCRIPT = '<script src="{root}assets/charts.js" defer></script>'
 # The SASA explorer (docs/data/explorer.md); its data files are fetched by
 # scripts/fetch_explorer_data.py into static/data/explorer/.
 EXPLORER_SCRIPT = '<script type="module" src="{root}assets/explorer.js"></script>'
+# Figures of docs/how-it-works.md: <figure data-xfig="...">.
+EXPLAINER_SCRIPT = '<script src="{root}assets/explainer.js" defer></script>'
 
 
 @dataclass
@@ -512,6 +515,11 @@ class Site:
             + (
                 EXPLORER_SCRIPT.format(root=page.root)
                 if "data-explorer" in page.body
+                else ""
+            )
+            + (
+                EXPLAINER_SCRIPT.format(root=page.root)
+                if "data-xfig" in page.body
                 else ""
             ),
         }

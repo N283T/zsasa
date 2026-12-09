@@ -603,7 +603,8 @@ body:has(> .wrap.doc) .wrap {
   max-width: 30em;
 }
 
-.sec__head .more {
+.sec__head .more,
+.xcards-more {
   display: inline-block;
   margin-top: 18px;
   font: 600 13px var(--display);
@@ -613,7 +614,8 @@ body:has(> .wrap.doc) .wrap {
   text-decoration: none;
 }
 
-.sec__head .more:hover {
+.sec__head .more:hover,
+.xcards-more:hover {
   text-decoration: underline;
 }
 
@@ -2667,4 +2669,408 @@ code .nw {
 .jump a:hover {
   color: var(--ink);
   border-color: var(--accent);
+}
+
+/* ---------- Explainer figures (docs/how-it-works.md, assets/explainer.js) ---------- */
+
+:root {
+  --xf-miss: #e0508c;
+}
+
+:root[data-theme="light"] {
+  --xf-miss: #b02a66;
+}
+
+.xfig {
+  margin: 1.8em 0;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.xfig figcaption {
+  margin-top: 8px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.xf-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 640px;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+.xf-t {
+  font: 15px var(--sans);
+  fill: var(--ink);
+}
+
+.xf-small {
+  font-size: 13px;
+}
+
+.xf-mono {
+  font-family: var(--mono);
+}
+
+.xf-it {
+  font-style: italic;
+  font-size: 17px;
+}
+
+.xf-mute {
+  fill: var(--ink-3);
+}
+
+.xf-acc {
+  fill: var(--accent-ink);
+}
+
+.xf-atom {
+  fill: var(--bg-3);
+  stroke: var(--line-2);
+}
+
+.xf-grown {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.2;
+}
+
+.xf-grown--i {
+  stroke: var(--ink-2);
+}
+
+.xf-grown--j {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.xf-grown--dash {
+  stroke-dasharray: 5 5;
+}
+
+.xf-grown--table {
+  fill: none;
+  stroke: var(--xf-miss);
+  stroke-width: 1.6;
+  stroke-dasharray: 6 5;
+}
+
+.xf-probe {
+  fill: rgba(143, 189, 230, 0.14);
+  stroke: var(--note-info);
+  stroke-width: 1.2;
+}
+
+.xf-dot {
+  fill: var(--ink);
+}
+
+.xf-dim {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.xf-dir {
+  stroke: var(--ink);
+  stroke-width: 1.6;
+}
+
+.xf-head {
+  fill: var(--ink);
+}
+
+.xf-angle {
+  fill: none;
+  stroke: var(--accent-ink);
+  stroke-width: 1.6;
+}
+
+.xf-pt {
+  fill: var(--bg-2);
+  stroke: var(--ink-2);
+  stroke-width: 1.3;
+}
+
+.xf-pt--in {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+
+.xf-ring {
+  fill: none;
+  stroke-width: 2.2;
+}
+
+.xf-ring--miss {
+  stroke: var(--xf-miss);
+}
+
+.xf-ring--test {
+  stroke: var(--accent);
+}
+
+.xf-capwedge,
+.xf-cell {
+  fill: var(--accent);
+  opacity: 0.13;
+}
+
+.xf-caparc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 9;
+  opacity: 0.45;
+}
+
+.xf-band {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+  opacity: 0.4;
+}
+
+.xf-cellline {
+  stroke: var(--line-2);
+  stroke-width: 0.8;
+}
+
+.xf-slice {
+  fill: var(--bg-3);
+  fill-opacity: 0.6;
+  stroke: var(--ink-3);
+  stroke-width: 1;
+}
+
+.xf-arc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+
+.xf-bit {
+  fill: var(--bg);
+  stroke: var(--line-2);
+}
+
+.xf-b1 {
+  fill: rgba(247, 164, 29, 0.16);
+  stroke: var(--accent);
+}
+
+.xf-bm {
+  fill: var(--bg-3);
+  stroke: var(--ink-2);
+}
+
+.xf-on {
+  fill: var(--ink);
+}
+
+.xf-off {
+  fill: var(--ink-3);
+}
+
+.xf-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+  margin-bottom: 10px;
+}
+
+.xf-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 11.5px var(--mono);
+  color: var(--ink-2);
+}
+
+.xf-range input {
+  width: 150px;
+  accent-color: var(--accent);
+}
+
+.xf-stats {
+  margin: 6px 0 0 !important;
+  font: 12.5px var(--mono);
+  color: var(--ink);
+  text-align: center;
+}
+
+/* Mode cards at the top of docs/how-it-works.md. */
+
+.xcards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 1.6em 0;
+}
+
+.xcard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px 14px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--ink);
+  text-decoration: none !important;
+  transition: border-color 0.15s, transform 0.15s;
+}
+
+.xcard:hover {
+  border-color: var(--ink-3);
+  transform: translateY(-2px);
+}
+
+.xcard--pick {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 24px var(--glow);
+}
+
+.xcard--pick:hover {
+  border-color: var(--accent);
+}
+
+.xcard__fig {
+  display: block;
+  margin: 0 -4px 4px;
+}
+
+.xcard__k {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 13px var(--mono);
+  color: var(--accent-ink);
+}
+
+.xcard__k code {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.xcard__tag {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 2px 7px;
+  font: 600 10px var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.xcard__h {
+  font: 600 15px/1.3 var(--display);
+}
+
+.xcard__p {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.xf-mini {
+  max-width: none;
+  overflow: hidden;
+}
+
+@media (max-width: 720px) {
+  .xcards {
+    grid-template-columns: 1fr;
+  }
+
+  .xcard {
+    display: grid;
+    grid-template-columns: 120px 1fr;
+    column-gap: 12px;
+    align-content: start;
+  }
+
+  .xcard__fig {
+    grid-row: 1 / span 4;
+    margin: 0;
+  }
+
+  .xcard__s {
+    grid-column: 2;
+  }
+
+  .xcard__k {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .xcard__tag {
+    position: static;
+  }
+}
+
+.xcards--home {
+  height: 100%;
+  margin: 0;
+}
+
+.xcards--home .xcard {
+  padding: 18px 18px 20px;
+}
+
+.xcards--home .xcard__fig {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  margin: 8px -4px 14px;
+}
+
+.xcards--home .xcard__h {
+  font-size: 17px;
+}
+
+.xcards--home .xcard__p {
+  font-size: 14px;
+}
+
+.xcard__s {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font: 12px var(--mono);
+  color: var(--ink-3);
+}
+
+.xcard__s b {
+  font-weight: 600;
+  color: var(--ink);
+  text-align: right;
+}
+
+.xcard__s b.is-bad {
+  color: var(--xf-miss);
+}
+
+.xcard__s b.is-ok {
+  color: var(--note-tip);
+}
+
+.xcard__p {
+  margin-bottom: 8px;
 }

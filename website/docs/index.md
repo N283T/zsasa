@@ -54,6 +54,7 @@ zsasa calc structure.cif output.json
 | Section | Description |
 |---------|-------------|
 | [Getting Started](getting-started.md) | Install zsasa and run first CLI/Python calculations |
+| [How zsasa computes SASA](how-it-works.md) | Shrake-Rupley, Lee-Richards and the bitmask table and filter modes, with figures |
 | [Choosing CLI or Python](guide/choosing-tool.md) | Pick the right interface for your data and workflow |
 | [Batch Processing](guide/batch.md) | Process directories, JSONL output, residue maps, and chain filters |
 | [Workflow Files](guide/workflows.md) | Reproducible TOML workflows for calc and batch jobs |

@@ -7,7 +7,7 @@ import TabItem from '@theme/TabItem';
 
 # Algorithms
 
-zsasa provides two SASA calculation algorithms.
+zsasa provides two SASA calculation algorithms. This page lists their options and trade-offs; [How zsasa computes SASA](../how-it-works.md) explains them, and the bitmask table, with figures.
 
 ## Recommendation
 
@@ -129,11 +129,11 @@ The Shrake-Rupley algorithm supports an optional **bitmask lookup table (LUT)** 
 
 In standard SR, each neighbor's occlusion of test points is computed individually by distance checks. The bitmask LUT approach replaces this with precomputed bitmask patterns:
 
-1. **Precompute**: For each possible neighbor geometry (distance, relative orientation), a bitmask encodes which test points on the sphere are occluded
-2. **Lookup**: During calculation, the appropriate bitmask is fetched from the LUT based on neighbor position
-3. **Combine**: Neighbor occlusion masks are combined using bitwise OR — a single CPU instruction processes all test points simultaneously
+1. **Precompute**: for each direction cell and each bin of the cap opening, a bitmask encodes which test points on the sphere a neighbor occludes
+2. **Lookup**: during the calculation, the mask is fetched from the cell and bin of each neighbor
+3. **Combine**: each mask clears its points from the visible bits (`visible &= ~mask`), one operation per 64 test points, and the bits left are counted
 
-This converts the inner loop from per-point floating-point comparisons to bulk bitwise operations.
+This converts the inner loop from per-point floating-point comparisons to bulk bitwise operations. [How zsasa computes SASA](../how-it-works.md#the-bitmask-lookup-table) walks through it with figures, including an interactive comparison of the table and filter modes.
 
 ### Table and Filter Modes
 
@@ -273,4 +273,5 @@ result = calculate_sasa_batch(coords, radii, n_points=128, bitmask="filter")
 
 - Shrake, A.; Rupley, J. A. Environment and Exposure to Solvent of Protein Atoms. *J. Mol. Biol.* 1973, 79(2), 351-371.
 - Lee, B.; Richards, F. M. The Interpretation of Protein Structures: Estimation of Static Accessibility. *J. Mol. Biol.* 1971, 55(3), 379-400.
+- Le Grand, S. M.; Merz, K. M. Rapid Approximation to Molecular Surface Area via the Use of Boolean Logic and Look-Up Tables. *J. Comput. Chem.* 1993, 14(3), 349-352.
 - [Lahuta](https://github.com/bisejdiu/lahuta) — Bitmask LUT approach for SASA neighbor occlusion.
