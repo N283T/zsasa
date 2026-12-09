@@ -197,6 +197,14 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
         <div data-chart="batch/bars"></div>
       </div>
     </div>
+    <div class="wrap">
+      <div class="xcards xcards--home">
+        <a class="xcard" href="{{doc:how-it-works}}#shrake-rupley-test-points"><span class="xcard__fig" data-xmini="standard"></span><span class="xcard__k">Standard</span><span class="xcard__h">A distance test for every point</span><span class="xcard__p">The reference result. The default.</span></a>
+        <a class="xcard" href="{{doc:how-it-works}}#table-mode"><span class="xcard__fig" data-xmini="table"></span><span class="xcard__k"><code>--bitmask=table</code></span><span class="xcard__h">One precomputed mask per neighbor</span><span class="xcard__p">Fastest, but about 0.7% less area.</span></a>
+        <a class="xcard xcard--pick" href="{{doc:how-it-works}}#filter-mode"><span class="xcard__fig" data-xmini="filter"></span><span class="xcard__k"><code>--bitmask=filter</code><span class="xcard__tag">recommended</span></span><span class="xcard__h">Two masks; test only the edge</span><span class="xcard__p">The standard result, 3.6–3.8× faster in batch and MD.</span></a>
+      </div>
+      <a class="xcards-more" href="{{doc:how-it-works}}">How the three modes work →</a>
+    </div>
   </section>
 
   <section class="sec">
@@ -309,5 +317,6 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
 <script src="{{root}}assets/ubq.js" defer></script>
 <script src="{{root}}assets/surface.js" defer></script>
 <script src="{{root}}assets/slice.js" defer></script>
+<script src="{{root}}assets/explainer.js" defer></script>
 </body>
 </html>

@@ -603,7 +603,8 @@ body:has(> .wrap.doc) .wrap {
   max-width: 30em;
 }
 
-.sec__head .more {
+.sec__head .more,
+.xcards-more {
   display: inline-block;
   margin-top: 18px;
   font: 600 13px var(--display);
@@ -613,7 +614,8 @@ body:has(> .wrap.doc) .wrap {
   text-decoration: none;
 }
 
-.sec__head .more:hover {
+.sec__head .more:hover,
+.xcards-more:hover {
   text-decoration: underline;
 }
 
@@ -3014,4 +3016,12 @@ code .nw {
   .xcard__tag {
     position: static;
   }
+}
+
+.xcards--home {
+  margin: 40px 0 0;
+}
+
+.xcards--home .xf-mini {
+  max-height: 170px;
 }
