@@ -80,7 +80,11 @@ Residue numbers come from `label_seq_id`. Non-polymer residues (waters, ligands,
 
 ## BinaryCIF Format
 
-BinaryCIF input decodes `_atom_site` for SASA calculation (every decoded column needs a non-empty `encoding` list that ends in `ByteArray` or `StringArray`; a column with an empty list is rejected as `InvalidColumnData` instead of being read as raw bytes), follows the same [alternate-location](#alternate-locations) rules as mmCIF and PDB input, and uses embedded `_chem_comp_atom` / `_chem_comp_bond` inline CCD data when `--classifier=ccd` (or the `ccd` default) needs bond topology for non-standard compounds. You can still provide external CCD or SDF topology when the BinaryCIF file does not include component topology.
+BinaryCIF input is read like mmCIF:
+
+- `_atom_site` is decoded for the calculation. Every decoded column needs a non-empty `encoding` list that ends in `ByteArray` or `StringArray`; a column with an empty list is rejected as `InvalidColumnData` instead of being read as raw bytes.
+- The [alternate-location](#alternate-locations) rules are those of mmCIF and PDB input.
+- The `ccd` classifier uses embedded `_chem_comp_atom` / `_chem_comp_bond` data for non-standard compounds; `--ccd` or `--sdf` can supply the topology when the file has none.
 
 ## PDB Format
 
@@ -124,9 +128,9 @@ The occupancy of a residue is the occupancy of its first atom with an altloc ID 
 
 ## SDF/MOL Format
 
-SDF and MOL files are supported for small-molecule SASA. V2000 and V3000 records are accepted (V3000 lines continued with a trailing `-` are joined), and batch mode expands multi-molecule SDF files so each molecule is calculated independently. Use `--mol=NAME_OR_INDEX` to select one molecule from a multi-molecule SDF.
+SDF and MOL files are read for small-molecule SASA, in V2000 and V3000 records (V3000 lines continued with a trailing `-` are joined). `calc --mol=NAME_OR_INDEX` selects one molecule of a multi-molecule SDF; `batch` calculates every molecule separately.
 
-The first line of a record is the molecule title. It may be blank, which is what RDKit writes for a molecule without a name; select such a molecule by its 1-based index. Blank lines after a `$$$$` separator and at the end of the file are skipped.
+The first line of a record is the molecule title. It may be blank, as RDKit writes it for a molecule without a name; select such a molecule by its 1-based index. Blank lines after a `$$$$` separator and at the end of the file are skipped.
 
 Hydrogens are excluded unless `--include-hydrogens` is given. Deuterium and tritium atoms (symbols `D` and `T`) are hydrogens: they are excluded and included together with `H` atoms.
 
@@ -134,11 +138,11 @@ With the default `ccd` classifier, the radii of an SDF or MOL molecule are deriv
 
 SDF and MOL files do not name their atoms. zsasa names each atom of a molecule after its element and a per-element counter in file order (`C1`, `C2`, `O1`, `Cl1`); these names appear in CSV and other per-atom output. A name has at most four characters, so the counter continues in base 36 with a leading letter where decimal digits no longer fit: `CA00` follows `C999` and `ClA0` follows `Cl99`.
 
-In batch mode each molecule is named `stem_title` after the file stem and the molecule title, or `stem_N` when the title is blank; molecules of one file that share a title get their position appended (`stem_title_N`). See [SDF and MOL Output Names](../guide/batch.md#sdf-and-mol-output-names) for the full rules and the characters replaced in output file names.
+In batch mode each molecule is named `stem_title`, or `stem_N` when the title is blank; see [SDF and MOL Output Names](../guide/batch.md#sdf-and-mol-output-names).
 
 ## Trajectory Formats
 
-For the `traj` subcommand, the following trajectory formats are supported:
+`traj` reads these trajectory formats, with a topology file (PDB or mmCIF) for atom names and radii:
 
 | Extension | Format | Coordinates |
 |-----------|--------|-------------|
@@ -147,70 +151,6 @@ For the `traj` subcommand, the following trajectory formats are supported:
 | `.dcd` | NAMD/CHARMM DCD | Å |
 | `.nc`, `.ncdf` | AMBER NetCDF | Å |
 
-A topology file (PDB or mmCIF) is required alongside the trajectory to provide atom names and radii classification.
-
 ## Classifiers
 
-Built-in classifiers assign atom radii based on residue and atom names. See [Classifiers](../guide/classifiers.mdx) for detailed documentation.
-
-### Built-in Classifiers
-
-| Classifier | Description |
-|------------|-------------|
-| `naccess` | NACCESS-compatible radii (Hubbard & Thornton 1993) |
-| `ccd` | CCD bond-topology radii — **default for calc/batch PDB/mmCIF** |
-| `protor` | Static ProtOr-compatible radii without runtime CCD resource parsing |
-| `oons` | OONS radii (Ooi et al. 1987) |
-
-### Custom Config (`--config=FILE`)
-
-Custom classifiers are an advanced feature for studies that require a specific non-standard radius table. The CCD classifier remains the recommended default for most structures.
-
-Custom classifier files must use TOML and the `.toml` extension.
-
-#### TOML Format
-
-```toml
-name = "my-classifier"
-
-[types]
-C_ALI = { radius = 1.87, class = "apolar" }
-C_CAR = { radius = 1.76, class = "apolar" }
-N     = { radius = 1.65, class = "polar" }
-O     = { radius = 1.40, class = "polar" }
-S     = { radius = 1.85, class = "apolar" }
-
-[[atoms]]
-residue = "ANY"
-atom = "CA"
-type = "C_ALI"
-
-[[atoms]]
-residue = "ALA"
-atom = "CB"
-type = "C_ALI"
-```
-
-- `name` - Classifier name (optional, default: "custom")
-- `[types]` - Define atom types with radius (angstrom) and class (`"polar"` or `"apolar"`)
-- `[[atoms]]` - Map (residue, atom) pairs to defined types. Use `"ANY"` for fallback entries.
-
-#### Migrating from legacy FreeSASA-style text
-
-Older custom classifier text files are no longer loaded directly. Convert each type row and atom mapping to TOML:
-
-```text
-# Old FreeSASA-style text
-C_ALI 1.87 apolar
-ANY CA C_ALI
-```
-
-```toml
-[types]
-C_ALI = { radius = 1.87, class = "apolar" }
-
-[[atoms]]
-residue = "ANY"
-atom = "CA"
-type = "C_ALI"
-```
+`calc`, `batch` and `traj` assign radii with a built-in classifier, `ccd`, `protor`, `naccess` or `oons` (`ccd` is the default of `calc` and `batch` for structure files, `naccess` that of `traj`), or, for `calc`, a custom TOML file given with `--config=FILE`. See [Classifiers](../guide/classifiers.mdx) for the radii and the [custom file format](../guide/classifiers.mdx#custom-classifier).

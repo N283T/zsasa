@@ -17,16 +17,7 @@ zsasa compile-dict <input.cif[.gz|.zst]> -o <output.zsdc>
 
 ## Workflow Files
 
-```bash
-zsasa calc --workflow <workflow.toml>
-zsasa batch --workflow <workflow.toml>
-```
-
-Workflow files are TOML files that keep input, output, calculation, classifier, and batch job settings together. In batch mode, `--manifest` remains a compatibility alias for `--workflow`; it also accepts the older flat-root manifest layout.
-
-A workflow file is written for one command. A key that the command does not read is never ignored silently: it is an error when it would change the results (for example `[[jobs]]` or `[input] dir` under `calc --workflow`, or `[calculation] rsa = true` under `batch --workflow`) and a warning, printed also with `--quiet`, when it only affects reporting or the output location (for example `[output] dir` under `calc --workflow`, or `timing = true` in a batch workflow with `[[jobs]]`). See [Keys a Command Does Not Read](../guide/workflows.md#unused-keys).
-
-See [Workflow Files](../guide/workflows.md) for full examples, the [key reference](../guide/workflows.md#key-reference), precedence rules, custom classifier config, and residue-map usage.
+A [workflow file](../guide/workflows.md) is a TOML file that keeps the input, output, calculation, classifier and batch-job settings of a run (`--workflow`; `batch --manifest` is a compatibility alias that also reads the older flat-root layout). A key the command does not read is an error when it would change the results (`[[jobs]]` under `calc`, `rsa = true` under `batch`) and a warning, printed also with `--quiet`, when it only affects reporting or the output location; see [Keys a Command Does Not Read](../guide/workflows.md#unused-keys) and the [key reference](../guide/workflows.md#key-reference).
 
 ## Subcommands
 
@@ -48,11 +39,7 @@ zsasa batch structures/ results/
 zsasa batch --workflow bsa.toml
 ```
 
-Positional paths are required for ordinary batch mode, but can be supplied by the workflow file when using `--workflow`.
-
-Batch mode uses file-level parallelism: multiple files are processed simultaneously, one thread per file. Use `--threads` to control the number of concurrent files.
-
-For task-oriented examples, see [Batch Processing](../guide/batch.md) and [Workflow Files](../guide/workflows.md).
+The positional paths are required unless a `--workflow` file supplies them. Files are processed in parallel, one thread per file; `--threads` sets how many at once. See [Batch Processing](../guide/batch.md) for examples.
 
 ### `traj` - Trajectory Analysis
 
@@ -62,17 +49,15 @@ Calculate SASA for each frame in a trajectory file (XTC, TRR, DCD, or AMBER NetC
 zsasa traj trajectory.xtc topology.pdb --output=sasa.csv
 ```
 
-See [Trajectory Options](#trajectory-options) for traj-specific options and details.
+See [Trajectory Options](#trajectory-options).
 
 ### `compile-dict` - Compile CCD Dictionary
 
-Convert a CCD dictionary from CIF text to compact binary ZSDC format for faster loading.
+Convert a CCD dictionary from CIF text (`.cif`, `.cif.gz` or `.cif.zst`) to the binary ZSDC format, which `--ccd=components.zsdc` loads faster than CIF text.
 
 ```bash
 zsasa compile-dict components.cif.gz -o components.zsdc
 ```
-
-The compiled ZSDC file can then be used with `--ccd=components.zsdc` for faster dictionary loading compared to parsing CIF text at runtime.
 
 `compile-dict` stops with a non-zero exit status, and writes no output file (an existing file at the output path is left untouched), when:
 
@@ -81,37 +66,6 @@ The compiled ZSDC file can then be used with `--ccd=components.zsdc` for faster 
 - a component ID is longer than 255 bytes.
 
 `--ccd=` rejects a ZSDC file whose lengths, counts or bond orders are invalid, that is shorter than its counts say, that lists a component twice, or that has bytes after its last component. The error names the problem (for example `InvalidAtomLength` or `UnexpectedEof`). Files written by earlier versions of `compile-dict` load unchanged.
-
-## Basic Usage
-
-```bash
-# Basic SASA calculation
-./zig-out/bin/zsasa calc structure.cif output.json
-
-# With algorithm selection
-./zig-out/bin/zsasa calc --algorithm=lr structure.cif output.json
-
-# Multi-threaded
-./zig-out/bin/zsasa calc --threads=4 structure.cif output.json
-
-# With analysis features
-./zig-out/bin/zsasa calc --rsa --polar structure.cif output.json
-
-# With workflow file
-./zig-out/bin/zsasa calc --workflow sasa.toml
-```
-
-## Calc-only Options
-
-### Custom classifier config
-
-`--config=FILE` is a `calc`-only option for advanced custom classifiers. Files must use TOML format and the `.toml` extension. If both `--classifier` and `--config` are specified for `calc`, `--config` takes precedence and a warning is printed.
-
-```bash
-zsasa calc --config=my_classifier.toml structure.cif output.json
-```
-
-For batch custom classifier configs, use a workflow `[classifier]` section. See [Workflow Files](../guide/workflows.md#custom-classifier-configs).
 
 ## Options
 
@@ -147,13 +101,9 @@ The three commands share most of their options but not all of them. The **Comman
 | `--ccd=FILE` | External CCD dictionary (CIF text, optionally `.gz`/`.zst`, or ZSDC binary); used with the `ccd` classifier | none | calc, batch, traj |
 | `--sdf=PATH` | SDF file with bond topology for the `ccd` classifier; repeat the option for several ligands | none | calc, batch, traj |
 | `--mol=NAME\|N` | Select one molecule of a multi-molecule SDF input by title or 1-based index | first molecule | calc |
-| `--config=FILE` | Custom classifier in TOML format; see [Custom classifier config](#custom-classifier-config) | none | calc |
+| `--config=FILE` | Custom classifier, a TOML file with the `.toml` extension (see [Custom Classifier](../guide/classifiers.mdx#custom-classifier)). It takes precedence over `--classifier`, with a warning. `batch` sets one in a [workflow](../guide/workflows.md#custom-classifier-configs) | none | calc |
 
-When `--classifier` is used, atom radii are assigned based on residue and atom names. For PDB/mmCIF/BinaryCIF/SDF/MOL input, `ccd` is used by default. HETATM records are excluded unless `--include-hetatm` is given, whichever classifier is used.
-
-`--ccd` and `--sdf` only matter for the `ccd` classifier; with another classifier they are ignored, and `calc` and `batch` print a warning. A component defined in several places is taken whole from the first of `--sdf`, `--ccd` and the input's inline `_chem_comp_*` data.
-
-See [Classifiers](../guide/classifiers.mdx) for detailed classifier documentation.
+HETATM records are excluded unless `--include-hetatm` is given, whichever classifier is used. `--ccd` and `--sdf` only matter for the `ccd` classifier; with another one they are ignored, and `calc` and `batch` print a warning. A component defined in several places is taken whole from the first of `--sdf`, `--ccd` and the input's inline `_chem_comp_*` data. See [Classifiers](../guide/classifiers.mdx).
 
 ### Structure Filtering
 
@@ -209,11 +159,7 @@ See [Output & Analysis](output.md#analysis-features) for detailed output descrip
 | `-q, --quiet` | Suppress progress output, including standard progress bars shown by `batch` and `traj`, and the `batch` summary. Errors are not suppressed: `batch` still lists the [inputs that failed](../guide/batch.md#failed-inputs) on standard error | off | calc, batch, traj |
 | `--validate` | Validate input only, do not calculate | off | calc |
 
-`batch --format=jsonl` without an output path writes the rows to standard output.
-
-Prefer `json` or `jsonl` for machine-readable pipelines. The `freesasa` and
-`rsa` formats are legacy compatibility text formats; `rsa` warns if values do
-not fit legacy NACCESS fixed-width columns.
+`batch --format=jsonl` without an output path writes the rows to standard output. Prefer `json` or `jsonl` for pipelines: `freesasa` and `rsa` are legacy text formats, and `rsa` warns when values do not fit the fixed NACCESS columns.
 
 ### Information Options
 
@@ -228,42 +174,39 @@ Help and version are written to standard output, so they can be piped and captur
 
 ## Trajectory Options
 
-The `traj` subcommand has additional options specific to trajectory processing.
-
 ### Arguments
 
 | Argument | Description |
 |----------|-------------|
-| `<trajectory>` | Trajectory file (`.xtc`/`.trr` for GROMACS, `.dcd` for NAMD/CHARMM, `.nc`/`.ncdf` for AMBER NetCDF) |
+| `<trajectory>` | Trajectory file (`.xtc`/`.trr` for GROMACS, `.dcd` for NAMD/CHARMM, `.nc`/`.ncdf` for AMBER NetCDF), detected from the extension |
 | `<topology>` | Topology file (PDB or mmCIF) for atom names and radii. It must list the atoms of the trajectory in the same order; see [Notes](#notes) |
 
 ### Options
 
-Every option marked `traj` in the [algorithm](#algorithm-options), [classifier](#classifier-options), [structure filtering](#structure-filtering) and [output](#output-options) tables applies, plus the trajectory-specific options below. For trajectory calculations, `--classifier` defaults to `naccess` (not `ccd`); `traj` has no custom config CLI option, so use a built-in classifier. The structure filters `--chain` and `--auth-chain`, the analysis options, `--format`, `--timing` and `--validate` are not available (`Error: Unknown option`): `traj` writes the total SASA of all topology atoms per frame, and the output file is always given with `-o`/`--output` (there is no positional output argument).
+Every option marked `traj` in the [algorithm](#algorithm-options), [classifier](#classifier-options), [structure filtering](#structure-filtering) and [output](#output-options) tables applies, plus these:
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `--precision=P` | Floating-point precision: `f32` or `f64` | `f32` (note: different from calc/batch) |
-| `--no-hydrogens`, `--exclude-hydrogens` | Exclude hydrogen atoms from the calculation. They stay in the topology and trajectory files and are skipped in every frame | included |
-| `--include-hydrogens` | Include hydrogen atoms (default, for backward compat) | included |
-| `--altloc=MODE` | [Alternate-location handling](input.md#alternate-locations) for the topology (PDB or mmCIF): `auto`, `none`, `all`, `highest-occupancy`, or one ID such as `A` | `auto` |
 | `--stride=N` | Process every Nth frame (N ≥ 1) | `1` |
 | `--start=N` | Start from frame N (an empty selection is an error) | `0` |
 | `--end=N` | End at frame N (inclusive); must not be before `--start` | all |
 | `--batch-size=N` | Frames per batch for parallel processing (omit for auto, `threads * 2`) | auto |
 | `--bitmask-lut-mode=MODE` | Bitmask LUT reuse mode (`single`, `per-frame`, `cycle`); see [Algorithms](../guide/algorithms.mdx#trajectory-lut-reuse-modes) | `single` |
-| `-o FILE`, `--output=FILE` | Output CSV file (`-o=FILE` and `--output FILE` are also accepted) | `traj_sasa.csv` |
+
+`traj` differs from `calc` and `batch` in a few defaults and options:
+
+- `--classifier` defaults to `naccess`, and there is no `--config`, so use a built-in classifier.
+- `--precision` defaults to `f32`, which is faster for trajectories. `--algorithm` and `--precision` are independent: all four combinations work.
+- Hydrogens are included by default (`--include-hydrogens` is accepted for backward compatibility); `--no-hydrogens` or `--exclude-hydrogens` removes them from the topology and from every frame, so the trajectory itself must still contain them.
+- `--chain`, `--auth-chain`, the analysis options, `--format`, `--timing` and `--validate` are rejected (`Error: Unknown option`): `traj` writes the total SASA of all topology atoms per frame, to the file given with `-o`/`--output` (there is no positional output argument).
 
 ### Notes
 
-- Supported trajectory formats: **XTC** and **TRR** (GROMACS), **DCD** (NAMD/CHARMM), and **AMBER NetCDF** (`.nc`, `.ncdf`), auto-detected from extension
-- Coordinates are normalized to Å internally by the ztraj readers before SASA calculation.
-- Hydrogen atoms are **included** by default in trajectory mode; use `--no-hydrogens` to exclude them. The option removes hydrogens from the topology and from every frame, so the trajectory itself must still contain them
-- Topology file provides atom names for radius classification. Every `ATOM` and `HETATM` record of its **first model** (or of model N with `--model=N`) is read, in file order; the other models of an NMR ensemble are ignored. Solvent, ions and ligands in the topology are therefore part of the calculation
-- The number of atoms in the trajectory must match the topology (before hydrogens are removed)
-- Default precision is `f32` (faster for trajectory processing). `--algorithm` and `--precision` are independent: all four combinations are available
-- Options are validated before the output file is created, so a rejected command leaves an existing output file untouched
-- If reading or calculating a frame fails, the command exits with an error after writing the frames completed before it
+- The topology provides atom names for radius classification. Every `ATOM` and `HETATM` record of its **first model** (or of model N with `--model=N`) is read, in file order; the other models of an NMR ensemble are ignored. Ions, ligands and other solvent in the topology are therefore part of the calculation (water is skipped unless `--include-water` is given).
+- The number of atoms in the trajectory must match the topology (before hydrogens are removed).
+- The ztraj readers convert coordinates to Å before the SASA calculation.
+- Options are validated before the output file is created, so a rejected command leaves an existing output file untouched.
+- If reading or calculating a frame fails, the command exits with an error after writing the frames completed before it.
 
 ---
 
@@ -352,14 +295,11 @@ By default, hydrogen atoms and HETATM records (ligands, ions, waters) are exclud
 # Include hydrogen atoms
 ./zig-out/bin/zsasa calc --include-hydrogens structure.pdb output.json
 
-# Include HETATM records (water, ligands, etc.)
+# Include HETATM records: ligands and ions (water is still left out)
 ./zig-out/bin/zsasa calc --include-hetatm structure.pdb output.json
 
 # Include both
 ./zig-out/bin/zsasa calc --include-hydrogens --include-hetatm structure.pdb output.json
-
-# Ligands and ions; water is left out by default
-./zig-out/bin/zsasa calc --include-hetatm structure.pdb output.json
 
 # Keep the water too, but not sulfate and glycerol
 ./zig-out/bin/zsasa calc --include-hetatm --include-water --exclude-residues=SO4,GOL structure.pdb output.json
@@ -381,16 +321,7 @@ By default, hydrogen atoms and HETATM records (ligands, ions, waters) are exclud
 ./zig-out/bin/zsasa batch --workflow bsa.toml
 ```
 
-BSA workflow interface maps may contain multiple stable-ID rows for one input
-filename. The command writes one JSONL success or error row per requested
-interface; residue components and opt-in atom detail are configured in the
-workflow. See [Workflow Files](../guide/workflows.md#bsa-analysis).
-
-Ordinary SASA workflow `chain_map` files may also contain multiple stable-ID
-rows per filename. zsasa parses and classifies each source once, reuses
-identical chain-set calculations, and emits primitive SASA JSONL rows for
-downstream analysis. See
-[Per-file Chain Maps](../guide/workflows.md#per-file-chain-maps).
+Workflows can also calculate several chain sets per file with [chain maps](../guide/workflows.md#per-file-chain-maps), and buried surface area with a [BSA analysis](../guide/workflows.md#bsa-analysis).
 
 ### Trajectory Analysis
 

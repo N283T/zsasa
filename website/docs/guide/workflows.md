@@ -4,9 +4,7 @@ sidebar_position: 3
 
 # Workflow Files
 
-Workflow files keep input paths, output paths, calculation settings, and classifier settings in a reproducible TOML file.
-
-Use workflows when command lines become long, when you need named batch jobs, or when you want settings committed alongside an analysis.
+A workflow file keeps the input, output, calculation and classifier settings of a run in one TOML file. Use one when command lines get long, when you need named batch jobs, or when the settings should be committed with an analysis.
 
 ## Commands
 
@@ -15,15 +13,9 @@ zsasa calc --workflow sasa.toml
 zsasa batch --workflow bsa.toml
 ```
 
-For batch mode, `--manifest` is still accepted as a compatibility alias for `--workflow`:
+`batch --manifest` is a compatibility alias for `--workflow` that also reads the older [flat-root manifest layout](#legacy-flat-root-manifests); use `--workflow` in new scripts.
 
-```bash
-zsasa batch --manifest bsa.toml
-```
-
-Prefer `--workflow` in new scripts and docs. `--manifest` also reads the older [flat-root manifest layout](#legacy-flat-root-manifests).
-
-Every key a workflow file accepts is listed in the [Key Reference](#key-reference). A file is written for one command: a key the command does not read is an error or a warning, never ignored silently (see [Keys a Command Does Not Read](#unused-keys)).
+Every key is listed in the [Key Reference](#key-reference). A file is written for one command: a key that command does not read is an error or a warning, never ignored silently (see [Keys a Command Does Not Read](#unused-keys)).
 
 ## Calc Workflow Example
 
@@ -106,7 +98,7 @@ Run it with:
 zsasa batch --workflow bsa.toml
 ```
 
-For ordinary PDB, JSON, and unfiltered mmCIF/BinaryCIF workflow batch runs with compatible chain-ID settings, zsasa reuses each parsed input structure across jobs internally. For named chain analyses such as chain A, chain B, and complex AB, list only the jobs you want; eligible runs parse each input structure once and then compute each requested chain selection independently. Some inputs or settings, such as SDF files, per-job `auth_chain` changes, or mmCIF/BinaryCIF workflows with chain filters, use the compatibility job-first path instead so full chain-ID selection matches parser behavior.
+List only the jobs you want. For PDB, JSON and unfiltered mmCIF/BinaryCIF input, zsasa parses each structure once and calculates every job's chain selection from it. SDF input, per-job `auth_chain` changes and mmCIF/BinaryCIF workflows with chain filters run job by job instead, so that chain selection matches the parser exactly.
 
 ## Alternate Locations {#alternate-locations}
 
@@ -117,7 +109,7 @@ Set `altloc` under `[calculation]` to choose which alternate locations are used.
 altloc = "highest-occupancy"
 ```
 
-The key applies to `calc --workflow` and to every batch workflow: jobs, chain maps and BSA analysis. `--altloc` on the command line takes precedence over the key, and a value that is not one of the above is rejected when the workflow is read. The modes are described in [Alternate Locations](../cli/input.md#alternate-locations).
+It applies to `calc --workflow` and to every batch workflow (jobs, chain maps and BSA analysis). `--altloc` on the command line takes precedence, and any other value is rejected when the file is read. The modes are described in [Alternate Locations](../cli/input.md#alternate-locations).
 
 ## Per-file Chain Maps
 
@@ -140,9 +132,14 @@ name = "selected_complexes"
 chain_map = "chains.csv"
 ```
 
-The CSV must contain `filename` and `chains` columns. Add a globally unique
-`id` for each requested selection when a filename appears more than once.
-`asym_id_type` is optional and defaults to `label`:
+The map has one row per requested selection, with these columns:
+
+| Column | Required | Meaning |
+|--------|----------|---------|
+| `filename` | yes | Basename of an input file, matching it exactly, compression extension included |
+| `chains` | yes | Comma-separated chain set, calculated together as one complex |
+| `id` | when a filename appears more than once | Output ID, unique across the whole map. Without it the ID is the filename (one result per structure) |
+| `asym_id_type` | no | `label` (default) or `auth`; the same for every row of one file |
 
 ```csv
 filename,id,chains,asym_id_type
@@ -154,13 +151,7 @@ filename,id,chains,asym_id_type
 2222.cif,complex_2222,"X,Y",label
 ```
 
-`chains` is a comma-separated set. A row containing `A,C` calculates the SASA
-of the A+C complex: atoms in both chains are included and occlude each other.
-It does not calculate A and C independently. The first three rows above emit
-the reusable primitive results SASA(A), SASA(B+C), and SASA(A+B+C). This path
-does not calculate ΔSASA or BSA; derive those quantities downstream.
-
-JSON chain maps are also accepted:
+A row with `A,C` gives the SASA of the A+C complex, in which the two chains occlude each other, not of A and C separately. The first three rows above give SASA(A), SASA(B+C) and SASA(A+B+C); a chain map does not calculate ΔSASA or BSA, so derive those downstream (or use a [BSA analysis](#bsa-analysis)). The same map can be written as JSON:
 
 ```json
 [
@@ -170,55 +161,28 @@ JSON chain maps are also accepted:
 ]
 ```
 
-For a repeated filename, every row must have an `id`, IDs must be unique across
-the whole map, and all rows must use the same `asym_id_type`. Legacy maps with
-one row per filename may omit `id`; the output ID then defaults to the
-filename, preserving one result per structure.
+Keep a JSON map outside the input directory, where `.json` would be read as a structure. Chain maps work with PDB, mmCIF and BinaryCIF input, not with JSON atom arrays or SDF molecules. These are rejected: missing or duplicate IDs, mixed `asym_id_type` values for one file, empty chain lists, and a job with both `chains` and `chain_map`. Every input file needs a map entry; one without is written as a failed result.
 
-zsasa groups map rows by filename. It reads/decompresses, parses, and classifies
-each discovered structure once, then calculates its selections from that
-prepared input. Chain sets are canonicalized as sets, so requests such as
-`["B", "C"]` and `["C", "B"]` share one SASA calculation while still emitting
-separate rows with their requested IDs and chain order.
+For mmCIF and BinaryCIF, `label` matches `_atom_site.label_asym_id` and `auth` matches `_atom_site.auth_asym_id`; PDB has one chain-ID field, which both select. The choice also sets the residue numbers of residue- and atom-level output: `label_seq_id` with `label` (`auth_seq_id` for waters and ligands, which have no `label_seq_id`), `auth_seq_id` with `auth`.
 
-Workflow `threads` controls concurrent structure-file workers. With more than
-one file worker, every individual SASA calculation uses one internal thread to
-avoid nested oversubscription. With one file, the configured threads are
-available to its SASA calculations. Progress advances once per discovered
-structure after all of its selections finish.
+**How a map runs.**
 
-For multi-selection maps, zsasa schedules discovered structures by descending
-selection count before file workers claim them. Filename order breaks equal-cost
-ties deterministically. This longest-processing-time-first estimate starts
-selection-heavy structures early to reduce the file-level tail without reading
-or parsing inputs during scheduling. Generic batch scans, BSA workflows, and
-legacy one-row-per-file maps keep their existing order.
+- Each file is read, decompressed, parsed and classified once, and all its selections are calculated from that. Chain sets are compared as sets: `["B", "C"]` and `["C", "B"]` share one calculation and still give two rows, each with its own ID and chain order.
+- `threads` sets the number of concurrent file workers. With more than one worker, each SASA calculation uses one thread, so threads are not nested; with one file, its calculations get all the threads.
+- Files with more selections start first (filename order breaks ties), without reading any file to decide. Once every file is claimed, idle workers help with the selections of files still running, so one large assembly with thousands of selections does not finish on a single core. A worker holds at most one parsed structure at a time. Generic batch scans, BSA workflows and one-row-per-file maps keep their usual order.
+- Progress advances once per file, after all its selections finish.
+- Rows are written as selections finish: the rows of one chain set come out together, but other rows can appear in any order, so join on `filename` and `id` rather than on row order.
 
-Once every structure has been claimed, idle workers help with the selections of
-structures that are still running instead of stopping, so one large assembly
-with thousands of selections no longer finishes on a single core. Each
-structure is still read, parsed and classified exactly once; at most one parsed
-structure per worker is held at a time. Rows are written as their selections
-finish: the rows of one chain set come out together, and rows of different
-selections or files can appear in any order. Join on `filename` and `id` rather
-than relying on row order.
-
-Multi-selection maps require JSONL output. Each requested selection produces a
-complete, non-interleaved success or error row:
+**Output.** A map with several selections per file requires JSONL output (and `total_area = true`). Each selection gives one complete success or error row:
 
 ```json
 {"status":"ok","filename":"1111.cif","id":"bc","chains":["B","C"],"total_area":1234.5,"atom_areas":[12.3,0]}
 {"status":"err","filename":"1111.cif","id":"missing","chains":["Z"],"error":"selected chain not found: Z"}
 ```
 
-Success rows always include `filename`, `id`, `chains`, and `total_area`.
-`atom_areas` follows `[output.jsonl].atom_areas`, and residue arrays follow
-`[calculation].residue_map`. Missing map rows, missing input structures,
-missing selected chains, and per-selection calculation failures are emitted as
-error rows without discarding other selections for the same structure.
+Success rows always have `filename`, `id`, `chains` and `total_area`; `atom_areas` follows `[output.jsonl].atom_areas` and residue arrays follow `[calculation].residue_map`. A missing map row, input file or chain, or a failed calculation, gives an error row for that selection only; the other selections of the file are kept.
 
-For stable atom joins across selections, enable identity metadata together with
-atom areas:
+To join atoms across selections, add identity arrays to the atom areas:
 
 ```toml
 [output.jsonl]
@@ -226,34 +190,11 @@ atom_areas = true
 atom_identity = true
 ```
 
-This adds parallel `source_atom_index`, `atom_chain`, `atom_residue_name`,
-`atom_residue_number`, `atom_insertion_code`, `atom_name`, and `atom_element`
-arrays. `source_atom_index` is zero-based in the once-parsed source atom array
-after configured model, alternate-location, hydrogen, and HETATM filtering. It
-therefore aligns atoms across A, B+C, and A+B+C rows from the same source and
-settings. `atom_element` supports downstream polar/apolar classification
-without adding this metadata when atom output is disabled. `atom_identity`
-currently applies only to `chain_map` jobs and requires `atom_areas = true`.
-
-For mmCIF and BinaryCIF, `label` matches `_atom_site.label_asym_id` and `auth`
-matches `_atom_site.auth_asym_id`. PDB has one chain-ID field, so `label` and
-`auth` select the same value for PDB input. The choice also sets the residue
-numbers in residue-level and atom-level output: `label_seq_id` with `label`
-(`auth_seq_id` for waters and ligands, which have no `label_seq_id`) and
-`auth_seq_id` with `auth`.
-
-Filenames must be basenames that exactly match files in the input directory,
-including their structure and compression extensions. Every discovered
-structure must have one map entry; a missing entry is written as a failed batch
-result. Keep a JSON chain map outside the input directory because `.json` is
-also a supported structure-input extension. Missing/duplicate IDs, mixed
-`asym_id_type` values for one filename, empty chain lists, and jobs that specify
-both `chains` and `chain_map` are rejected. Chain maps are supported for PDB,
-mmCIF, and BinaryCIF inputs, not JSON atom arrays or SDF molecule batches.
+This adds `source_atom_index`, `atom_chain`, `atom_residue_name`, `atom_residue_number`, `atom_insertion_code`, `atom_name` and `atom_element`, parallel to `atom_areas`. `source_atom_index` is the zero-based index in the source structure after the model, alternate-location, hydrogen and HETATM filters, so it lines up the atoms of the A, B+C and A+B+C rows of one file and settings. `atom_element` allows a polar/apolar split downstream. `atom_identity` works only for `chain_map` jobs and requires `atom_areas = true`.
 
 ## BSA / ΔSASA Analysis {#bsa-analysis}
 
-Batch workflows can also write an analysis JSONL file for a two-partner interface:
+A batch workflow can also write one JSONL file for a two-partner interface:
 
 ```toml
 version = 1
@@ -282,8 +223,22 @@ partner_b = ["B"]
 level = "residue"
 ```
 
-When the two partner groups differ by structure, replace `partner_a` and
-`partner_b` with an analysis `chain_map`:
+```bash
+zsasa batch --workflow bsa.toml
+```
+
+This writes `results/interface_ab.jsonl`. zsasa calculates partner A, partner B and the complex, and reports:
+
+```text
+delta_sasa_total = sasa_partner_a + sasa_partner_b - sasa_complex
+bsa = delta_sasa_total / 2
+```
+
+ΔSASA and BSA are separate fields: `delta_sasa_total`, `residue_delta_sasa` and `atom_delta_sasa` are not halved, and `bsa` is the buried surface area after the factor 1/2.
+
+### Interface maps
+
+When the partners differ by structure, replace `partner_a` and `partner_b` with a `chain_map` (the two are mutually exclusive):
 
 ```toml
 [analysis]
@@ -293,7 +248,7 @@ chain_map = "interfaces.csv"
 level = "residue"
 ```
 
-CSV interface maps use one comma-separated chain set for each partner:
+Each partner is a comma-separated chain set:
 
 ```csv
 filename,id,partner_a,partner_b,asym_id_type
@@ -323,81 +278,23 @@ The equivalent JSON is:
 ]
 ```
 
-Multiple rows may name the same input file. `id` is required for every row
-when a filename occurs more than once and must be unique across the map. A
-legacy one-row-per-file map may omit `id`; its stable output ID defaults to the
-filename. Fixed `partner_a`/`partner_b` workflows also use the filename as the
-interface ID. All rows for one file must use the same `asym_id_type`, allowing
-zsasa to read, decompress, parse, and classify that structure once before
-processing its interfaces.
+For the first row zsasa calculates A+B, C+D and A+B+C+D, so `delta_sasa_total = sasa(A+B) + sasa(C+D) - sasa(A+B+C+D)`. `id` and `asym_id_type` follow the rules of [chain maps](#per-file-chain-maps): `id` is required when a file has several rows and is unique across the map, a one-row-per-file map may omit it (the ID is then the filename, as for fixed `partner_a`/`partner_b`), and `asym_id_type` defaults to `label` and is the same for all rows of a file, which can differ from file to file.
 
-For BSA workflows, `threads` and `--threads=N` control the number of structure
-files processed concurrently. Explicit values may exceed the detected CPU
-count, which is useful for large I/O-bound datasets. In the multi-file worker
-path, each partner A, partner B, and complex SASA calculation uses one internal
-thread to avoid nested oversubscription; all interfaces for a structure remain
-serial and reuse the same parsed and classified input. When only one file or
-one worker is available, the configured thread count is instead available to
-the SASA calculations within that file.
+### Output and progress
 
-BSA workflows show standard terminal progress by completed structure file, not
-by interface row. Each discovered file advances progress once after all of its
-interfaces finish, including files that produce parse, classification,
-selection, or calculation errors. Set `quiet = true` or pass `--quiet` to
-suppress progress. The standard progress display requires stderr to be a
-terminal: redirecting stderr, including with `2>&1 | tee`, disables the
-interactive bar, while piping stdout alone leaves the bar on the terminal but
-does not capture it in `tee`.
+- One row per interface. A success row has `status = "ok"` and its `id`. An invalid chain selection, a read, parse, classification or calculation failure, or a map row whose file is missing gives a `status = "err"` row with the same `filename` and `id`; an input file without a map entry gives an error row with its filename as the ID.
+- Rows of different files are written in completion order, each row whole; within a file they follow the map order.
+- `threads` (or `--threads=N`) sets the number of files processed at once, and an explicit value may exceed the CPU count for I/O-bound data sets. With several workers, each SASA calculation uses one thread and the interfaces of a file run one after another on the same parsed input; with one file or one worker, the calculations of that file get all the threads.
+- Progress advances once per file after all its interfaces finish, also for a file that fails. `quiet = true` or `--quiet` hides it. The progress bar needs standard error to be a terminal: redirecting standard error (also `2>&1 | tee`) turns it off, while piping standard output alone leaves it on the terminal, not in `tee`.
 
-BSA JSONL rows from different files are streamed in completion order, so global
-input order is not guaranteed. Rows are written atomically, and interface order
-within each file follows the interface-map order.
+### Fields
 
-For the first row, zsasa calculates isolated A+B, isolated C+D, and the
-A+B+C+D complex. The reported values are therefore:
+| `level` | Fields |
+|---------|--------|
+| `"total"` (default) | `sasa_partner_a`, `sasa_partner_b`, `sasa_complex`, `delta_sasa_total`, `bsa` |
+| `"residue"` | Also parallel residue arrays: `residue_partner`, residue identity, `residue_sasa_isolated`, `residue_sasa_complex`, `residue_delta_sasa` |
 
-```text
-delta_sasa_total = sasa(A+B) + sasa(C+D) - sasa(A+B+C+D)
-bsa = delta_sasa_total / 2
-```
-
-`asym_id_type` defaults to `label` and may be set independently for each
-mmCIF or BinaryCIF file. Fixed `partner_a`/`partner_b` settings and
-`analysis.chain_map` are mutually exclusive.
-
-Run it with:
-
-```bash
-zsasa batch --workflow bsa.toml
-```
-
-This writes `results/interface_ab.jsonl`, with one row per requested
-interface. Each success row has `status = "ok"` and its stable `id`. Invalid
-chain selections and read, parse, classification, or calculation failures are
-written as `status = "err"` rows with the same `filename` and `id`. A map row
-whose source file is missing also produces an error row. A discovered file
-without a map entry uses its filename as the error-row ID.
-
-The workflow computes partner A, partner B, and the AB complex internally,
-then reports:
-
-```text
-delta_sasa_total = sasa_partner_a + sasa_partner_b - sasa_complex
-bsa = delta_sasa_total / 2
-```
-
-`ΔSASA` and `BSA` are deliberately separate fields. `delta_sasa_total`,
-`residue_delta_sasa`, and `atom_delta_sasa` are not halved; `bsa` is the
-two-partner buried surface area after the `1/2` factor.
-
-BSA analysis JSONL uses analysis-specific fields such as `sasa_partner_a`,
-`sasa_partner_b`, `sasa_complex`, `delta_sasa_total`, and `bsa`. With
-`level = "residue"`, parallel residue arrays include `residue_partner`,
-residue identity, `residue_sasa_isolated`, `residue_sasa_complex`, and
-`residue_delta_sasa`.
-
-Atom detail is disabled by default because it can greatly increase JSONL
-volume. Enable it only with residue detail:
+The schema has no `total_area` or `atom_areas`, names that would be ambiguous for an interface. Atom detail is off by default because it can make the JSONL much larger; turn it on together with residue detail:
 
 ```toml
 [analysis]
@@ -407,17 +304,9 @@ level = "residue"
 atom_output = true
 ```
 
-Atom-detail rows include `atom_index` (zero-based in the selected interface
-complex), `atom_partner`, chain, residue and atom identity, element,
-`atom_sasa_isolated`, `atom_sasa_complex`, and
-`atom_delta_sasa`. Atom and residue ΔSASA arrays reconcile to the unhalved
-`delta_sasa_total` within floating-point tolerance before optional JSONL
-decimal rounding.
-The schema does not use normal SASA JSONL `total_area` and `atom_areas` fields,
-because those names are ambiguous for interface analysis.
+Atom rows add `atom_index` (zero-based in the selected interface complex), `atom_partner`, chain, residue and atom identity, element, `atom_sasa_isolated`, `atom_sasa_complex` and `atom_delta_sasa`. Atom and residue ΔSASA add up to the unhalved `delta_sasa_total` within floating-point tolerance, before any JSONL rounding.
 
-With `polar = true` under `[calculation]` (or `--polar`), each row also splits
-its areas into polar and apolar parts, written after `bsa`:
+With `polar = true` under `[calculation]` (or `--polar`), each row also splits its areas into polar and apolar parts, written after `bsa`:
 
 | Field | Value |
 | --- | --- |
@@ -426,14 +315,13 @@ its areas into polar and apolar parts, written after `bsa`:
 | `sasa_complex_polar`, `sasa_complex_apolar` | split of `sasa_complex` |
 | `delta_sasa_polar`, `delta_sasa_apolar` | `partner_a + partner_b - complex` of each part; they add up to `delta_sasa_total` |
 
-The atoms are classed as in [Polar/Apolar Split in JSONL](batch.md#polar-split).
-Like `delta_sasa_total`, the two ΔSASA parts are not halved.
+The atoms are classed as in [Polar/Apolar Split in JSONL](batch.md#polar-split). Like `delta_sasa_total`, the two ΔSASA parts are not halved.
 
 ## Failures and Exit Status {#failures}
 
-A batch workflow distinguishes an input that fails from a job that cannot run.
+A batch workflow tells an input that fails apart from a job that cannot run.
 
-**Failed inputs.** An input that cannot be read, parsed, classified or calculated is counted as failed for the job, and the run continues; a file that cannot be read fails for every job. With JSONL output each affected job gets a `status: "err"` row for the input, whichever way zsasa runs the workflow internally. When the run ends, the failed inputs of each job are listed on standard error after the totals:
+**Failed inputs** do not stop the run and do not change the exit status, which stays 0. An input that cannot be read, parsed, classified or calculated fails for the job (a file that cannot be read fails for every job), and with JSONL output each affected job gets a `status: "err"` row for it. At the end, the failed inputs of each job are listed on standard error after the totals, also with `quiet = true` or `--quiet`, which hide progress, not errors:
 
 ```text
 Workflow complete: 76 successful, 4 failed
@@ -445,9 +333,9 @@ Job 'complex_ab': 2 of 40 inputs failed:
   empty.cif: read/parse failed: NoAtomSiteLoop
 ```
 
-These lines are printed with `quiet = true` and `--quiet` as well: quiet mode suppresses progress, not errors. At most 20 inputs are listed per job; a last line counts the rest and names the JSONL file that has a row for every one of them (`... and 131 more (every failure is a "status":"err" row in results/chain_a.jsonl)`). A [chain-map](#per-file-chain-maps) job counts selections and a [BSA analysis](#bsa-analysis) counts interfaces instead of inputs, and names them `file [id]`. Failed inputs do not change the exit status, which stays 0.
+At most 20 inputs are listed per job; a last line counts the rest and names the JSONL file that has a row for each (`... and 131 more (every failure is a "status":"err" row in results/chain_a.jsonl)`). A [chain-map](#per-file-chain-maps) job counts selections and a [BSA analysis](#bsa-analysis) counts interfaces, named `file [id]`.
 
-**Failed jobs.** A job that cannot run at all is an error, and `zsasa batch --workflow` exits with status 1: the input directory is missing, the inputs of the job would [share a per-file output name](batch.md#basic-directory-batch), or its output directory or JSONL file cannot be created. When zsasa runs the jobs one after another, the other jobs still run; each failed job is reported with its cause, it is not counted among the inputs, and the last lines name the failed jobs:
+**Failed jobs** make `zsasa batch --workflow` exit with status 1. A job fails when its input directory is missing, its inputs would [share a per-file output name](batch.md#basic-directory-batch), or its output directory or JSONL file cannot be created. When zsasa runs the jobs one after another, the other jobs still run, and the failed ones are reported with their cause and not counted among the inputs:
 
 ```text
 Error running workflow job 'complex_ab': cannot create JSONL output 'results/complex_ab.jsonl': AccessDenied
@@ -459,17 +347,15 @@ Job 'chain_a': 2 of 40 inputs failed:
 Error: WorkflowJobFailed
 ```
 
-When zsasa parses each input once for all jobs, the same conditions are found before any job starts and the run stops there with the error (`Error: FileNotFound`, the list of shared output names, ...). The exit status is 1 in both cases.
+When zsasa parses each input once for all jobs, the same conditions are found before any job starts, and the run stops there with the error (`Error: FileNotFound`, the list of shared output names, ...).
 
 ## Override Precedence
-
-When the same setting appears in multiple places, zsasa applies this order:
 
 ```text
 built-in defaults < workflow settings < job settings < explicit CLI options
 ```
 
-For example, this command uses the workflow but overrides the thread count:
+For example, this run takes everything from the workflow except the thread count:
 
 ```bash
 zsasa batch structures/ results/ --workflow bsa.toml --threads=16
@@ -477,15 +363,7 @@ zsasa batch structures/ results/ --workflow bsa.toml --threads=16
 
 ## Workflow Jobs vs CLI Chain Filters
 
-Use CLI flags for a single ad hoc chain-filtered batch run:
-
-```bash
-zsasa batch structures/ results/ --chain=A
-```
-
-`--chain` belongs to this non-workflow form: it cannot be combined with `--workflow` (the command stops with `--workflow cannot be combined with --chain`), so put chain selections in the jobs instead.
-
-Use workflow jobs for named, repeatable multi-chain analyses:
+`batch --chain=A` is for a single ad hoc run without a workflow; with `--workflow` it stops with `--workflow cannot be combined with --chain`. In a workflow, put chain selections in named jobs:
 
 ```toml
 [[jobs]]
@@ -499,7 +377,7 @@ chains = ["A", "B"]
 
 ## Custom Classifier Configs
 
-Custom classifier configs are TOML-only. In batch workflows, set them in the workflow classifier section:
+A batch workflow sets a custom classifier (a TOML file) in its `[classifier]` section; `calc` also accepts `--config=my_classifier.toml` on the command line.
 
 ```toml
 [classifier]
@@ -507,29 +385,13 @@ type = "custom"
 config = "my_classifier.toml"
 ```
 
-For single `calc` commands, you can also use the CLI option:
-
-```bash
-zsasa calc --config=my_classifier.toml structure.cif output.json
-```
-
 ## Residue Maps
 
-Set `residue_map = true` under `[calculation]` to add compact residue arrays to JSONL rows:
-
-```toml
-[output]
-format = "jsonl"
-
-[calculation]
-residue_map = true
-```
-
-This is equivalent to passing `--residue-map` with `--format=jsonl` in non-workflow batch mode.
+`residue_map = true` under `[calculation]` adds compact residue arrays to JSONL rows, like `--residue-map` with `--format=jsonl`.
 
 ## JSONL Output Options
 
-Workflow files can tune batch JSONL output under `[output.jsonl]`:
+`[output.jsonl]` tunes the rows of batch JSONL output:
 
 ```toml
 [output]
@@ -544,22 +406,17 @@ decimals = 3          # round JSONL floating-point values
 metadata = "sidecar"  # none | sidecar
 ```
 
-Defaults preserve the CLI JSONL schema: `atom_areas = true`,
-`atom_identity = false`, `total_area = true`, full precision, and no metadata
-sidecar. `atom_identity` is available only for chain-map jobs and requires atom
-areas. Selection-map JSONL also requires `total_area = true`. When
-`metadata = "sidecar"` is set, workflow batch jobs write a `<job>.meta.json`
-file next to `<job>.jsonl` with the effective JSONL and calculation settings.
-
-These keys choose the fields of each row, not where the rows go: with
-`atom_areas = false` a job still writes one row per input to `<job>.jsonl`, or
-to standard output when the workflow has one job and no output directory.
+The defaults give the CLI JSONL schema: `atom_areas = true`, `atom_identity = false`, `total_area = true`, full precision and no sidecar. `metadata = "sidecar"` writes `<job>.meta.json` next to `<job>.jsonl` with the effective JSONL and calculation settings. These keys choose the fields of each row, not where rows go: with `atom_areas = false` a job still writes one row per input to `<job>.jsonl`, or to standard output when the workflow has one job and no output directory.
 
 ## Key Reference
 
-A workflow file starts with `version = 1` (required) and an optional `kind = "workflow"`, followed by the sections below. The parser rejects the whole file when it meets an unknown section or key, a repeated section or key, or a value of the wrong type or out of range, and prints `Error reading workflow file '<path>': <name>` with `UnknownField`, `InvalidFieldType`, `UnsupportedVersion` or `InvalidKind`. Two structural mistakes are rejected the same way: a `[[jobs]]` table without a `name` (`MissingJobName`, wherever it stands in the file, also when it has no key at all) and an `[analysis]` section together with `[[jobs]]` (`AnalysisWithJobs`: an analysis workflow runs one BSA analysis and has no jobs, so keep one of them and move the other into a separate file).
+A workflow file starts with `version = 1` (required) and an optional `kind = "workflow"`, followed by the sections below. A command-line value overrides the same setting in the file, and the **Used by** column says which command reads each key (a key the other command does not read is [reported](#unused-keys)).
 
-The **Used by** column says which command reads the key. A key that the other command does not read is reported, not ignored: see [Keys a Command Does Not Read](#unused-keys). A value given on the command line overrides the same setting in the file; see [Override Precedence](#override-precedence).
+The whole file is rejected, with `Error reading workflow file '<path>': <name>`, when it has:
+
+- an unknown or repeated section or key (`UnknownField`), or a value of the wrong type or out of range (`InvalidFieldType`, `UnsupportedVersion`, `InvalidKind`);
+- a `[[jobs]]` table without a `name`, wherever it stands and also when it is empty (`MissingJobName`);
+- an `[analysis]` section together with `[[jobs]]` (`AnalysisWithJobs`): an analysis workflow runs one BSA analysis and has no jobs, so move one of them into a separate file.
 
 ### Top level
 

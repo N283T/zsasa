@@ -7,7 +7,7 @@ import TabItem from '@theme/TabItem';
 
 # Classifiers
 
-Classifiers assign van der Waals radii and polarity classes to atoms based on residue and atom names. The choice of classifier directly affects SASA values, so understanding the differences is important.
+Classifiers assign van der Waals radii and polarity classes to atoms from their residue and atom names. The choice changes the SASA values.
 
 ## Quick Recommendation
 
@@ -118,9 +118,6 @@ zsasa calc --classifier=naccess structure.cif output.json
 # OONS
 zsasa calc --classifier=oons structure.cif output.json
 
-# CCD
-zsasa calc --classifier=ccd structure.cif output.json
-
 # CCD including ligands, ions and waters (HETATM records)
 zsasa calc --classifier=ccd --include-hetatm structure.cif output.json
 
@@ -142,10 +139,6 @@ classification = classify_atoms(residue_names, atom_names, ClassifierType.CCD)
 
 # Step 2: Calculate SASA using classified radii
 result = calculate_sasa(coords, classification.radii)
-
-# CCD classifier
-classification = classify_atoms(residue_names, atom_names, ClassifierType.CCD)
-result = calculate_sasa(coords, classification.radii)
 ```
 
   </TabItem>
@@ -160,12 +153,6 @@ result = calculate_sasa_from_structure(
     "protein.cif",
     classifier=ClassifierType.CCD,
 )
-
-# CCD classifier
-result = calculate_sasa_from_structure(
-    "protein.cif",
-    classifier=ClassifierType.CCD,
-)
 ```
 
   </TabItem>
@@ -173,9 +160,7 @@ result = calculate_sasa_from_structure(
 
 ## Custom Classifier
 
-Custom classifiers are an advanced feature for studies that require a specific radius table. For most structures, keep the default CCD classifier because it covers standard residues and uses CCD bond topology for ligands, cofactors, and modified residues.
-
-Custom classifier files must be TOML files with the `.toml` extension.
+A custom classifier is for studies that need a specific radius table; for most structures the default CCD classifier is the better choice. The file is TOML with the `.toml` extension, and `calc` reads it with `--config=FILE` (`batch` from a [workflow](workflows.md#custom-classifier-configs)).
 
 ### TOML Format
 
@@ -200,11 +185,9 @@ atom = "CB"
 type = "C_ALI"
 ```
 
-Use it from the CLI with:
-
-```bash
-zsasa calc --config=my_radii.toml structure.cif output.json
-```
+- `name`: classifier name (optional, default `"custom"`)
+- `[types]`: atom types, each with a `radius` in Å and a `class`, `"polar"` or `"apolar"`
+- `[[atoms]]`: maps a (residue, atom) pair to a type; residue `"ANY"` is a fallback for every residue
 
 The file is checked strictly, and a rejected file stops the run with an error that names the problem and the line (`Error loading config file 'my_radii.toml' (line 4): RadiusOutOfRange`):
 
@@ -214,7 +197,7 @@ The file is checked strictly, and a rejected file stops the run with an error th
 
 ### Migrating from legacy FreeSASA-style text
 
-Older custom classifier text files are no longer supported as input. Convert type definitions and atom mappings to TOML:
+FreeSASA-style text files are no longer read. Convert each type row and atom mapping to TOML:
 
 ```text
 # Old FreeSASA-style text
@@ -236,46 +219,32 @@ type = "C_ALI"
 
 ## CCD Classifier
 
-The CCD classifier is the default classifier in zsasa. It derives van der Waals radii from the [wwPDB Chemical Component Dictionary](https://www.wwpdb.org/data/ccd) (CCD) bond topology, using the same hybridization-based radii as ProtOr (Tsai et al. 1999). Unlike NACCESS and OONS — which only cover standard amino acids and nucleotides — the CCD classifier can assign hybridization-aware radii to **any** chemical component: ligands, modified residues, cofactors, post-translational modifications, and more. Use `--classifier=protor` when you want the static ProtOr-compatible table without runtime CCD resource parsing.
-
-### Why CCD?
-
-NACCESS and OONS have a fixed set of known residues. When they encounter a non-standard residue (e.g., HEM, ATP, NAG), they fall back to generic element-based radii that ignore hybridization. This can lead to inaccurate SASA values for structures containing ligands or modified residues.
-
-The CCD classifier solves this by analyzing bond topology (single, double, aromatic bonds and hydrogen count) to determine the hybridization state of each atom, then mapping it to the corresponding ProtOr-compatible radius. This gives you hybridization-aware radii for _any_ component with CCD data.
+The default classifier. NACCESS and OONS know a fixed set of residues and give any other (HEM, ATP, NAG, ...) generic element radii that ignore hybridization. The CCD classifier reads the bond topology of the [wwPDB Chemical Component Dictionary](https://www.wwpdb.org/data/ccd) (CCD) instead, works out the hybridization of each atom, and gives it the matching ProtOr radius (Tsai et al. 1999). This works for **any** component with CCD data: ligands, modified residues, cofactors and post-translational modifications. `--classifier=protor` uses the static ProtOr table without reading any CCD data.
 
 ### How It Works
 
 The CCD classifier uses a 3-level lookup:
 
 1. **Hardcoded table** (compile-time, O(1)): Pre-compiled ProtOr radii for 45 common residues — the 20 standard amino acids, selenoamino acids (SEC, MSE), non-standard amino acids (PYL, ASX, GLX), post-translationally modified residues (HYP, MLY, SEP, TPO), modified nucleotide (PSU), nucleotides (A, C, G, I, T, U, DA, DC, DG, DI, DT, DU), capping groups (ACE, NH2), and water (HOH).
-2. **Runtime CCD analysis**: For non-standard residues, bond topology from CCD data is analyzed at runtime to derive hybridization-aware radii. CCD data comes from two sources:
-   - **Inline CCD** — `_chem_comp_atom` / `_chem_comp_bond` loops embedded in mmCIF structure files
-   - **External CCD** — a separate CCD dictionary loaded via `--ccd=<path>` (CIF or ZSDC format)
-   - **SDF** — bond topology loaded via `--sdf=<path>`
+2. **Runtime CCD analysis**: For other residues, the bond topology is analyzed at runtime. It comes from:
+   - **Inline CCD**: the `_chem_comp_atom` / `_chem_comp_bond` loops that many mmCIF files carry next to the coordinates
+   - **External CCD**: a dictionary file (the full wwPDB CCD or part of it, CIF or ZSDC) given with `--ccd=<path>`, for mmCIF and PDB input
+   - **SDF**: bond topology given with `--sdf=<path>`
 
    A component defined in more than one of them is taken whole from the first source in the order `--sdf`, `--ccd`, inline CCD; the definitions are not merged.
 
    Atoms marked as leaving atoms (`pdbx_leaving_atom_flag`) are the ones a residue loses when it links into a polymer. A leaving hydrogen on an atom that stays counts as the link to the neighbouring residue, so the acetyl cap's carbonyl carbon is typed as carrying no hydrogen.
 3. **Element fallback**: If no CCD data is available, a generic van der Waals radius based on the element symbol is used.
 
-:::info[Inline CCD vs External CCD]
-**Inline CCD** refers to the `_chem_comp_atom` and `_chem_comp_bond` data loops that many mmCIF files include alongside coordinate data. These describe the bond topology for each chemical component present in the structure.
-
-**External CCD** is a separate dictionary file (the full wwPDB CCD or subsets of it) that you provide via `--ccd=<path>`. This works with both mmCIF and PDB input formats.
-:::
-
 ### Input Format Support
 
 | Input Format | Hardcoded Table | Inline CCD | External CCD (`--ccd=`) |
 |-------------|:-:|:-:|:-:|
-| **mmCIF (`calc`)** | ✅ | ✅ auto-extracted with `--classifier=ccd` | ✅ |
-| **mmCIF (`batch`)** | ✅ | ✅ auto-extracted with `--classifier=ccd`; fast-skipped when absent | ✅ |
-| **PDB** | ✅ | — (not available in PDB format) | ✅ |
+| **mmCIF (`calc`)** | ✅ | ✅ read automatically | ✅ |
+| **mmCIF (`batch`)** | ✅ | ✅ read automatically; files without it (AFDB-like) are detected quickly and skip the extraction | ✅ |
+| **PDB** | ✅ | — (PDB has no bond topology) | ✅ |
 
-- **mmCIF calc input**: Inline CCD data (if present) is automatically parsed with `--classifier=ccd`. Use `--classifier=protor` to skip CCD resource parsing for protein-only structures.
-- **mmCIF batch input**: Inline CCD data is automatically parsed with `--classifier=ccd` when present. AFDB-like files without `_chem_comp_atom` are detected quickly and do not pay the full inline CCD extraction cost. Use `--classifier=protor` for protein-only runs that should skip all CCD resources.
-- **PDB input**: PDB format does not include bond topology, so inline CCD is not available. For non-standard residues, provide an external CCD dictionary with `--ccd=<path>` to get the same hybridization-aware radii.
+A PDB file with only standard amino acids and nucleotides needs no dictionary: the hardcoded table covers them. For other residues, give `--ccd=<path>`. For protein-only runs, `--classifier=protor` skips all CCD resources.
 
 ```bash
 # mmCIF calc — inline CCD is automatically used with CCD
@@ -295,10 +264,6 @@ zsasa calc --classifier=ccd --ccd=components.zsdc structure.pdb output.json
 The Python functions `classify_atoms`, `get_radius` and `get_atom_class`, and the gemmi, BioPython and Biotite integrations, use only the hardcoded table for `ClassifierType.CCD`; they do not analyze bond topology. Atoms outside the table get a `NaN` radius, which the integrations replace with the element's radius. `process_directory()` uses inline mmCIF CCD data and SDF bonds like `zsasa batch`, but has no `--ccd` option.
 :::
 
-:::tip[PDB users]
-If your PDB file contains only standard amino acids and nucleotides, no external dictionary is needed — the hardcoded table covers all standard residues. For non-standard residues, provide `--ccd=<path>` to get hybridization-aware radii.
-:::
-
 ### HETATM Records
 
 HETATM records (ligands, ions, waters) are excluded by default with every classifier, including CCD. Pass `--include-hetatm` (CLI), `include_hetatm = true` (workflow) or `include_hetatm=True` (Python) to include them; the CCD classifier then assigns radii to ligands from their component definitions. Water is left out even then, unless `--include-water` (CLI), `include_water = true` (workflow) or `include_water=True` (Python) is given; `--exclude-residues` leaves out other components such as `SO4` or `GOL`.
@@ -309,7 +274,7 @@ Versions up to 0.9.1 included HETATM automatically whenever the CCD classifier w
 
 ### External CCD Dictionary
 
-You can provide CCD data for specific components or the entire wwPDB CCD:
+`--ccd` takes single components or the entire wwPDB CCD:
 
 ```bash
 # Single component CIF (downloadable from RCSB)
@@ -332,7 +297,7 @@ Component CIF files can be downloaded from [RCSB Ligand Expo](https://www.rcsb.o
 
 ### `compile-dict` Subcommand
 
-The `compile-dict` subcommand converts a CCD dictionary from CIF text to compact binary ZSDC format for faster loading:
+[`compile-dict`](../cli/commands.md#compile-dict---compile-ccd-dictionary) converts a CCD dictionary from CIF text (`.cif`, `.cif.gz` or `.cif.zst`) to the binary ZSDC format, which loads faster:
 
 ```bash
 # Download the full CCD dictionary (~35,000 components)
@@ -345,12 +310,7 @@ zsasa compile-dict components.cif.gz -o components.zsdc
 zsasa calc --classifier=ccd --ccd=components.zsdc structure.pdb output.json
 ```
 
-Supported input formats for `compile-dict`:
-- `.cif` — CIF text
-- `.cif.gz` — gzip-compressed CIF text
-- `.cif.zst` — Zstandard-compressed CIF text
-
-A component in the ZSDC file can hold at most 65,535 atoms and 65,535 bonds. `compile-dict` exits with an error, and writes no file, if the input has no components or a component exceeds those limits. `--ccd=` rejects a ZSDC file with invalid lengths, counts or bond orders instead of loading it.
+A component in a ZSDC file can hold at most 65,535 atoms and 65,535 bonds; the [command reference](../cli/commands.md#compile-dict---compile-ccd-dictionary) lists the errors.
 
 ### Hybridization Analysis
 
@@ -406,9 +366,7 @@ The name-based guess in step 3 follows PDB naming:
 
 It cannot recognize a metal or halogen named like an organic atom inside a larger residue (`CU1` in `CUA`, `CL1` in a ligand), so supply the element whenever the input format allows it. The Python functions `classify_atoms` and `get_radius` take no element and use the same guess for NACCESS and OONS.
 
-The CCD classifier avoids this element fallback for non-standard residues by deriving hybridization-aware radii from CCD bond topology. To maximize coverage:
-- Use `zsasa calc --classifier=ccd` with mmCIF input when inline CCD categories are present
-- Provide `--ccd=<path>` for PDB input or batch workloads
+The CCD classifier avoids this fallback wherever it has CCD data: inline in mmCIF input, or from `--ccd=<path>` for PDB input and batch runs.
 
 To avoid ambiguity (e.g., "CA" = Carbon-alpha vs Calcium), include an `element` field (atomic numbers) in JSON input:
 
