@@ -79,7 +79,7 @@ zsasa traj trajectory.xtc topology.pdb -o sasa_results.csv
 | `--ccd=PATH`, `--sdf=PATH` | External CCD dictionary and SDF bond topology for the `ccd` classifier | none |
 | `--bitmask=MODE` | [Bitmask lookup table](algorithms.mdx#bitmask-lut-optimization) (SR only, `--n-points` 1-1024): `table` (fastest, approximate) or `filter` (the results of plain SR in less time) | off |
 | `--use-bitmask` | Same as `--bitmask=table` | off |
-| `--bitmask-lut-mode=MODE`, `--bitmask-correction`, `--bitmask-correction-coeff=V` | Bitmask variants; see [Algorithms](algorithms.mdx#experimental-bias-correction) | `single`, off, `0.020` |
+| `--bitmask-lut-mode=MODE`, `--bitmask-correction`, `--bitmask-correction-coeff=V` | Bitmask variants of the table mode; see [Algorithms](algorithms.mdx#experimental-bias-correction). The correction is planned for removal: use `--bitmask=filter` for the areas of standard SR | `single`, off, `0.020` |
 | `--batch-size=N` | Frames per batch (omit for auto) | auto |
 | `-q, --quiet` | Suppress progress output | off |
 | `-o FILE`, `--output=FILE` | Output CSV file | `traj_sasa.csv` |

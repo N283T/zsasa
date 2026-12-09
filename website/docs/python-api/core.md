@@ -35,8 +35,8 @@ Calculate Solvent Accessible Surface Area.
 | `probe_radius` | `float` | `1.4` | Water probe radius in Å |
 | `n_threads` | `int` | `0` | Number of threads (0 = auto) |
 | `use_bitmask` | `bool` | `False` | Same as `bitmask="table"` (the older spelling); cannot be combined with `bitmask="filter"` |
-| `bitmask_correction` | `bool` | `False` | Experimental exposed-fraction correction for bitmask quantization bias; requires `bitmask="table"` |
-| `bitmask_correction_coeff` | `float \| None` | `None` | Override the experimental correction coefficient (`None` uses library default) |
+| `bitmask_correction` | `bool` | `False` | Experimental exposed-fraction correction for bitmask quantization bias; requires `bitmask="table"`. Planned for removal; use `bitmask="filter"` for the areas of standard SR |
+| `bitmask_correction_coeff` | `float \| None` | `None` | Override the experimental correction coefficient (`None` uses library default); planned for removal with `bitmask_correction` |
 | `bitmask` | `"table"`, `"filter"` or `None` | `None` | Use the [bitmask lookup table](../guide/algorithms.mdx#bitmask-lut-optimization) (SR only, n_points must be 1..1024). `"table"`: the table decides every test point, fastest and approximate. `"filter"`: the areas of plain SR in less time |
 
 Lee-Richards (`algorithm="lr"`) always computes its arc angles with exact trigonometry (`acos`/`atan2`). The approximate mode of the command line, [`--lr-trig=fast`](../guide/algorithms.mdx#lee-richards-arc-angles), is not available from Python, so LR results from Python differ by a few tenths of a percent from those of zsasa 0.9.1 and earlier. This applies to every Python function that takes `algorithm="lr"`.
@@ -95,8 +95,8 @@ Calculate SASA for multiple frames in batch.
 | `n_threads` | `int` | `0` | Number of threads (0 = auto) |
 | `precision` | `"f64"` or `"f32"` | `"f64"` | Floating-point precision |
 | `use_bitmask` | `bool` | `False` | Same as `bitmask="table"` (the older spelling); cannot be combined with `bitmask="filter"` |
-| `bitmask_correction` | `bool` | `False` | Experimental exposed-fraction correction for bitmask quantization bias; requires `bitmask="table"` |
-| `bitmask_correction_coeff` | `float \| None` | `None` | Override the experimental correction coefficient (`None` uses library default) |
+| `bitmask_correction` | `bool` | `False` | Experimental exposed-fraction correction for bitmask quantization bias; requires `bitmask="table"`. Planned for removal; use `bitmask="filter"` for the areas of standard SR |
+| `bitmask_correction_coeff` | `float \| None` | `None` | Override the experimental correction coefficient (`None` uses library default); planned for removal with `bitmask_correction` |
 | `bitmask` | `"table"`, `"filter"` or `None` | `None` | Use the [bitmask lookup table](../guide/algorithms.mdx#bitmask-lut-optimization) (SR only, n_points must be 1..1024). `"table"`: the table decides every test point, fastest and approximate. `"filter"`: the areas of plain SR in less time |
 
 **Returns:** `BatchSasaResult`
