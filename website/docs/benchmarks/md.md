@@ -1,12 +1,12 @@
 # MD Trajectory Benchmarks
 
-Trajectory benchmarks time frame-by-frame SASA over a whole trajectory, including reading the trajectory. All runs use `zsasa` 0.12.1, 128 sphere points, stride 1, the NACCESS classifier and explicit hydrogens.
+Trajectory benchmarks time frame-by-frame SASA over a whole trajectory, including reading the trajectory. All runs use `zsasa` 0.15.0, 128 sphere points, stride 1, the NACCESS classifier and explicit hydrogens.
 
 ## Throughput summary
 
 <div data-chart="md/map"></div>
 
-Native `zsasa` occupies the top-left corner on every trajectory: the highest frame rate at the lowest peak memory. The Python integrations, zsasa + MDTraj and zsasa + MDAnalysis, reach a similar frame rate, and their memory is set by the Python trajectory loader.
+Native `zsasa` occupies the top-left corner on every trajectory: the highest frame rate at the lowest peak memory. The filter f32 mode returns the per-frame areas of the standard mode 3.9 to 4.1 times faster than f64: 2,280, 283 and 539 frames/s on 5wvo_C, 6sup_A and 5vz0_A. The Python integrations, zsasa + MDTraj and zsasa + MDAnalysis, reach a similar frame rate in the standard mode, and their memory is set by the Python trajectory loader.
 
 <div data-chart="md/bars"></div>
 
@@ -28,9 +28,7 @@ MDTraj was not measured on this trajectory.
 
 The "vs" columns are runtime ratios: the comparator's runtime divided by the row's runtime.
 
-:::warning[Bitmask rows on these trajectories]
-The bitmask rows use the single-LUT mode with an experimental bias-correction option, which may change or be removed. Without it, bitmask mode is about 2% below MDTraj on an explicit-hydrogen trajectory, so it is not recommended for such trajectories. See [SASA Validation](validation.md#trajectory-validation-against-mdtraj) before relying on the bitmask frame rates.
-:::
+The table mode is not shown on this page. On an explicit-hydrogen trajectory it reports about 1.9% less area than the standard mode (see [SASA Validation](validation.md#trajectory-validation-against-mdtraj)), and its trajectory runs used an experimental bias correction; they are in the benchmark archive.
 
 ## Beyond the core count
 
@@ -38,7 +36,7 @@ The native trajectory path accepts more worker threads than the machine has core
 
 <div data-chart="md/overcommit"></div>
 
-Extra workers help a little here: 40 workers are 1% to 12% faster than 10, with the largest gain on the smallest system.
+Extra workers help a little here: 40 workers are 1% to 13% faster than 10, with the largest gain on the smallest system.
 
 ## Workloads
 

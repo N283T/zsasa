@@ -25,14 +25,7 @@ Use Lee-Richards (LR) when you need to compare results with other LR implementat
 | Precision control | `--n-points` (default: 100) | `--n-slices` (default: 20) |
 | Recommended for | General use | Comparison with LR implementations |
 
-### Performance (1A0Q, 3,183 atoms, 4 threads)
-
-| Algorithm | Time | vs FreeSASA C |
-|-----------|------|---------------|
-| SR (100 points) | 2.6ms | **1.7x faster** |
-| LR (20 slices) | 9.9ms | **1.6x faster** |
-
-The LR row was measured with the approximate arc angles that were the default up to zsasa 0.9.1 (now `--lr-trig=fast`). With the exact default, the LR calculation takes about 1.3 times as long.
+Runtimes against FreeSASA, RustSASA and other tools are on the [Benchmarks](../benchmarks/index.md) pages.
 
 ### Accuracy
 
@@ -140,7 +133,7 @@ In standard SR, each neighbor's occlusion of test points is computed individuall
 2. **Lookup**: During calculation, the appropriate bitmask is fetched from the LUT based on neighbor position
 3. **Combine**: Neighbor occlusion masks are combined using bitwise OR — a single CPU instruction processes all test points simultaneously
 
-This converts the inner loop from per-point floating-point comparisons to bulk bitwise operations, yielding ~2x speedup on large systems.
+This converts the inner loop from per-point floating-point comparisons to bulk bitwise operations.
 
 ### Table and Filter Modes
 
@@ -157,13 +150,15 @@ In `filter` mode the table holds two masks for each cell instead of one: the tes
 
 ### Performance
 
-Bitmask mode provides the largest benefit on large structures and long trajectories. The figures are for `table` mode:
+Speedups over the standard mode at the same precision (f32, 128 points, 10 threads, Apple M4, `zsasa` 0.15.0):
 
-| Use Case | Speedup vs Standard | Details |
-|----------|-------------------:|---------|
-| Single file (100k+ atoms) | ~1.1–1.2x | [Single-file benchmarks](../benchmarks/single-file.md#runtime-and-memory) |
-| Batch proteome processing | ~1.5–3x | [Batch benchmarks](../benchmarks/batch.md) |
-| MD trajectory (33k atoms, 1k frames) | ~2.5x | [MD benchmarks](../benchmarks/md.md#throughput-summary) |
+| Use Case | `filter` | `table` | Details |
+|----------|---------:|--------:|---------|
+| Batch, AlphaFold proteomes (*E. coli*, Human) | 3.7–3.8x | 4.2x | [Batch benchmarks](../benchmarks/batch.md) |
+| MD trajectories (3,858 to 33,377 atoms) | 3.6–3.8x | – | [MD benchmarks](../benchmarks/md.md#throughput-summary) |
+| Single file, 107,500 to 4.5 million atoms (100 points) | 1.2–1.9x | 1.1–2.0x | [Single-file benchmarks](../benchmarks/single-file.md#runtime-and-memory) |
+
+A single small structure gains little or nothing: up to about 25,000 atoms one `calc` run takes as long with either bitmask mode as without, or longer.
 
 Memory usage is minimal — the LUT adds only ~2 MB overhead for CLI mode.
 
@@ -171,11 +166,11 @@ Memory usage is minimal — the LUT adds only ~2 MB overhead for CLI mode.
 
 `table` mode introduces a small systematic offset due to the LUT discretization (`filter` mode has none: it returns the areas of standard SR):
 
-| Metric | Standard SR | Bitmask |
+| Metric (128 points, 4,370 structures) | Standard SR and `filter` | `table` |
 |--------|------------|---------|
-| R² vs FreeSASA | 1.000000 | 0.9997 |
-| Mean error | < 0.001% | ~0.7% |
-| Max error | < 0.02% | ~2.5% |
+| R² vs FreeSASA | 1.000000 | 0.999811 |
+| Mean difference | < 0.001% | 0.66% |
+| Max difference | < 0.02% | 2.02% |
 
 The offset is **constant** regardless of n_points (unlike standard SR where error decreases with more points). However, for MD trajectory analysis, the frame-to-frame changes (ΔR²) are nearly identical between standard and bitmask (> 0.99 at 500+ points) — the systematic offset cancels out in differences.
 
@@ -224,15 +219,15 @@ zsasa traj --bitmask=table --bitmask-lut-mode=cycle trajectory.xtc topology.pdb
 - **Supported n_points**: 1–1024
 - **Correction mode**: requires `--bitmask=table` and is disabled by default
 - **Trajectory LUT modes**: `single` is the default; `per-frame` and `cycle` require `--bitmask=table`
-- Lahuta uses n_points=128 fixed; zsasa supports any value in range
+- Lahuta's bitmask mode supports 64, 128 and 256 points; zsasa supports any value in range
 
 ### When to Use
 
 | Mode | Best For |
 |------|----------|
-| Standard (default) | Maximum accuracy, small structures, single calculations |
-| Bitmask, `table` | MD trajectories without explicit hydrogens ([validation](../benchmarks/validation.md)), batch processing, large structures, memory-constrained environments |
-| Bitmask, `filter` | The same workloads when the results have to be those of standard SR |
+| Standard (default) | Small structures and single calculations, where the table does not pay off |
+| Bitmask, `filter` | Batch processing, MD trajectories and large structures: the results of standard SR in less time |
+| Bitmask, `table` | The same workloads when the last 10–14% of speed matters more than an area about 0.7% low (about 2% on explicit-hydrogen trajectories, see [validation](../benchmarks/validation.md)) |
 
 ### Usage
 
@@ -240,14 +235,14 @@ zsasa traj --bitmask=table --bitmask-lut-mode=cycle trajectory.xtc topology.pdb
   <TabItem value="cli" label="CLI" default>
 
 ```bash
-# Bitmask with 128 test points (recommended)
-zsasa calc --bitmask=table --n-points=128 structure.cif output.json
-
-# The table as a filter: the results of standard SR
+# The table as a filter, with 128 test points: the results of standard SR
 zsasa calc --bitmask=filter --n-points=128 structure.cif output.json
 
-# Trajectory with bitmask
-zsasa traj --bitmask=table --n-points=128 trajectory.xtc topology.pdb
+# The table for every test point: a little faster, about 0.7% less area
+zsasa calc --bitmask=table --n-points=128 structure.cif output.json
+
+# Trajectory with the filter mode
+zsasa traj --bitmask=filter --n-points=128 trajectory.xtc topology.pdb
 
 # Trajectory with experimental bitmask bias correction
 zsasa traj --bitmask=table --bitmask-correction trajectory.xtc topology.pdb
@@ -255,8 +250,8 @@ zsasa traj --bitmask=table --bitmask-correction trajectory.xtc topology.pdb
 # Trajectory with rotated LUT cycling
 zsasa traj --bitmask=table --bitmask-lut-mode=cycle trajectory.xtc topology.pdb
 
-# Batch with bitmask
-zsasa batch --bitmask=table --n-points=128 input_dir/ output_dir/
+# Batch with the filter mode
+zsasa batch --bitmask=filter --n-points=128 input_dir/ output_dir/
 ```
 
   </TabItem>
@@ -265,11 +260,11 @@ zsasa batch --bitmask=table --n-points=128 input_dir/ output_dir/
 ```python
 from zsasa import calculate_sasa
 
-# Single frame
-result = calculate_sasa(coords, radii, n_points=128, bitmask="table")
-
 # The table as a filter: the areas of standard SR
 result = calculate_sasa(coords, radii, n_points=128, bitmask="filter")
+
+# The table for every test point
+result = calculate_sasa(coords, radii, n_points=128, bitmask="table")
 
 # Experimental correction
 result = calculate_sasa(
@@ -282,7 +277,7 @@ result = calculate_sasa(
 
 # Batch (trajectory)
 from zsasa import calculate_sasa_batch
-result = calculate_sasa_batch(coords, radii, n_points=128, bitmask="table")
+result = calculate_sasa_batch(coords, radii, n_points=128, bitmask="filter")
 ```
 
   </TabItem>
