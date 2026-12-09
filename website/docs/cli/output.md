@@ -21,11 +21,7 @@ Pretty-printed JSON with 2-space indentation:
 }
 ```
 
-Use JSON for machine-readable output and long-term pipelines. Legacy text
-formats such as `freesasa` and `rsa` are best-effort compatibility outputs for
-tools or reports that expect FreeSASA/NACCESS-style text.
-
-JSON and JSONL output only ever holds finite numbers. A result that contains an infinite or NaN area (for example from an input radius so large that the area overflows) is not written: the command fails with `NonFiniteValue` instead of producing a file with `inf` in it.
+Use JSON for pipelines; `freesasa` and `rsa` are best-effort text formats for tools that expect FreeSASA/NACCESS output. JSON and JSONL hold only finite numbers: a result with an infinite or NaN area (for example from an input radius so large that the area overflows) is not written, and the command fails with `NonFiniteValue`.
 
 ### Compact JSON
 
@@ -68,13 +64,13 @@ H,SER,10,A,CB,28.523,15.820,8.182,1.870,45.686121
 | `radius` | Atom radius in Å |
 | `area` | SASA of the atom in Å² |
 
-The last row holds the total area and leaves every other column empty. Text fields follow RFC 4180: a chain ID, residue name, insertion code or atom name that contains a comma, a double quote or a line break is enclosed in double quotes, with every double quote in it doubled (the PDB chain ID `,` is written as `","`). All other fields are written unquoted. Use a CSV parser instead of splitting lines at commas, and read the columns by name: `insertion_code` is new after zsasa 0.9.1, and it moved `atom_name` and the columns after it one position to the right.
+The last row holds the total area, with every other column empty. Text fields follow RFC 4180: a field that contains a comma, a double quote or a line break is enclosed in double quotes, with inner double quotes doubled (the PDB chain ID `,` is written as `","`). Use a CSV parser rather than splitting at commas, and read columns by name: `insertion_code`, new after zsasa 0.9.1, moved `atom_name` and the columns after it one position to the right.
 
 `batch --format=csv` always writes the basic `atom_index,area` CSV per input file, also for structure input.
 
 ### FreeSASA-Compatible Text (`calc --format=freesasa`)
 
-The single-structure `calc` command can write a FreeSASA-style text summary:
+A FreeSASA-style text summary, for workflows that expect FreeSASA's human-readable report:
 
 ```text
 ## zsasa FreeSASA-compatible output ##
@@ -90,13 +86,9 @@ RESULTS (A^2)
 Total   :   18923.28
 ```
 
-This format is intended for interoperability with workflows that expect a
-FreeSASA-like human-readable report.
-
 ### RSA Text (`calc --format=rsa`)
 
-The single-structure `calc` command can also write a residue table in the
-`.rsa` format of NACCESS, which FreeSASA writes too:
+A residue table in the `.rsa` format of NACCESS, which FreeSASA writes too:
 
 ```text
 REM  zsasa FreeSASA/NACCESS-compatible RSA
@@ -118,34 +110,14 @@ END  Absolute sums over all chains
 TOTAL           699.1        390.0        309.1        370.3        328.8
 ```
 
-`rsa` requires residue metadata, so use PDB/mmCIF input or another input format
-that provides chain, residue name, residue number, and insertion code fields.
-There is one `RES` row per residue as defined under
-[Residue Identity](#residue-identity), and one `CHAIN` row per chain ID.
-
-The all-atom relative value (`REL`, in percent) is the absolute value divided
-by the maximum SASA of the residue type from Tien et al. (2013), the table
-under [RSA Calculation](#rsa-calculation---rsa), whatever the classifier. It is
-reported for the 20 standard amino acids. zsasa has no reference values for
-the side-chain, main-chain, non-polar and polar columns, so their relative
-values, and the all-atom relative value of any other residue, are printed as
-`N/A`, FreeSASA's notation for a missing reference value.
-
-The `Non-polar` and `All polar` columns split the area by atom, using the
-polarity class that the active classifier gives each atom, the same classifier
-that sets the radii (see
-[Classifiers and CCD](../guide/classifiers.mdx#radii-reference-table)). The
-classifiers disagree on some atoms: NACCESS classes sulfur as non-polar where
-CCD, ProtOr and OONS class it as polar, and OONS classes carbonyl carbon as
-polar. An atom that the classifier does not class (hydrogens, ligands outside
-its tables) is classed by its element: N, O, P and S are polar, everything else
-is non-polar. The `--polar` option prints the same split for the whole
-structure.
+- The input needs chain, residue name, residue number and insertion code (PDB, mmCIF, ...; not JSON).
+- One `RES` row per residue as defined under [Residue Identity](#residue-identity), one `CHAIN` row per chain ID.
+- `REL` (percent) is given for the all-atom value of the 20 standard amino acids: the absolute value divided by the maximum SASA of [Tien et al. (2013)](#rsa-calculation---rsa), whatever the classifier. Every other relative value is `N/A`, FreeSASA's notation for a missing reference value.
+- `Non-polar` and `All polar` split the area by the [atom classes](#polarnonpolar-summary---polar) of the active classifier, which differ between classifiers (see [Classifiers](../guide/classifiers.mdx#radii-reference-table)). `--polar` prints the same split for the whole structure.
 
 #### RSA Column Layout
 
-Rows follow the fixed columns of NACCESS, so readers that take fields by
-position can read them. Columns are counted from 1:
+Rows follow the fixed columns of NACCESS, so readers that take fields by position can read them (columns counted from 1):
 
 | Row | Columns | Content |
 |-----|---------|---------|
@@ -161,20 +133,9 @@ position can read them. Columns are counted from 1:
 | | 12-21, 25-34, 38-47, 51-60, 64-73 | Absolute sums (10 columns, 1 decimal) in the order of the `RES` row |
 | `TOTAL` | 1-5 | `TOTAL`, then the sums in the columns of the `CHAIN` row |
 
-Chain ID, residue number and insertion code follow each other without a blank,
-as in a PDB file (`A1000B`), so read `RES` rows by column, not by splitting at
-blanks.
+Chain ID, residue number and insertion code follow each other without a blank, as in a PDB file (`A1000B`), so read `RES` rows by column, not by splitting at blanks.
 
-A row keeps these columns when the residue name has at most three characters,
-the chain ID at most one, the residue number at most four (`-999` to `9999`)
-and the insertion code at most one, absolute values are at most `999.99` and
-relative values at most `999.9`. zsasa leaves the first column of every value
-field blank, which keeps neighboring values apart. A label or value that is
-too wide (a five-character residue name, a chain ID such as `AA`, a ligand with
-more than 1000 Å²) is still written in full, with a blank between it and its
-neighbors, so the rest of that row moves to the right. zsasa then prints a
-warning that columns may be misaligned. Use `--format=json` for robust
-machine-readable output.
+The columns hold a residue name of up to three characters, a one-character chain ID and insertion code, a residue number from `-999` to `9999`, absolute values up to `999.99` and relative values up to `999.9`; the first column of every value field is left blank to keep values apart. A wider label or value (a five-character residue name, a chain ID such as `AA`, a ligand with more than 1000 Å²) is written in full with a blank on each side, which shifts the rest of the row, and zsasa warns that columns may be misaligned. Use `--format=json` for robust machine-readable output.
 
 :::note
 Biopython's `Bio.PDB.NACCESS.process_rsa_data` reads these columns but converts
@@ -183,34 +144,27 @@ every relative value to a number, so it stops with `ValueError` at the first
 ` -99.9` (the same width) before passing the lines to it.
 :::
 
-### Annotated mmCIF (`calc --format=cif`)
+### Annotated mmCIF and PDB (`calc --format=cif`, `--format=pdb`)
 
-`--format=cif` writes the input mmCIF file back with the area of every atom
-added, so the areas stay with the structure and can be read with any mmCIF
-reader, such as gemmi. The input must be mmCIF
-(`.cif`, `.mmcif`, also compressed with `.gz` or `.zst`); the output is
-uncompressed text, and the output file name must not end in `.gz` or `.zst`.
-Without an output file, `calc` writes `output.cif`. `mmcif` is accepted as
-another name for the format.
+These formats write the input structure back with the area of every atom in it, so the areas stay with the structure and a viewer can color by them. They follow FreeSASA's `--format=cif` (with `zsasa` in place of `FreeSASA` in the names) and its PDB output.
+
+| | `--format=cif` (or `mmcif`) | `--format=pdb` |
+|---|---|---|
+| Input | mmCIF (`.cif`, `.mmcif`, also `.gz`/`.zst`) | PDB (`.pdb`, `.ent`, also `.gz`/`.zst`) |
+| Default output file | `output.cif` | `output.pdb` |
+| Area and radius | New `_atom_site.zsasa_value` (Å²) and `_atom_site.zsasa_radius` (Å) columns, three decimals | Radius in the occupancy column (55-60), area in the B-factor column (61-66), two decimals |
+| Atoms not in the calculation | Kept, with `?` in both columns | Dropped |
+| Calculation parameters | `_zsasa_parameters` and `_zsasa_results` categories | `REMARK 999 ZSASA` lines |
+
+In both, the output is uncompressed text, and its file name must not end in `.gz` or `.zst`. Atoms outside the calculation are, with the defaults, hydrogens, HETATM records, water, models after the first and the alternate locations that `--altloc` did not select, and with `--chain` the other chains. A file that zsasa has already annotated can be read again: the earlier values and `zsasa` entries are replaced, so a second run with the same options gives the same file.
+
+#### Annotated mmCIF {#annotated-mmcif-calc---formatcif}
 
 ```bash
 zsasa calc --format=cif structure.cif structure_sasa.cif
 ```
 
-Everything in the input is copied unchanged, except:
-
-- The first `_atom_site` loop gets two more columns, `_atom_site.zsasa_value`
-  (area in Å²) and `_atom_site.zsasa_radius` (radius in Å), with three
-  decimals. No row is dropped: rows that were not part of the calculation
-  have `?` in both columns. With the defaults these are hydrogens, HETATM
-  records, water, models after the first and the alternate locations that
-  `--altloc` did not select, and with `--chain` the other chains.
-- Two categories are added at the end of the data block that holds
-  `_atom_site`: `_zsasa_parameters` (`algorithm`, `classifier`,
-  `probe_radius`, and `n_points` or `n_slices`) and the loop
-  `_zsasa_results` with the total area, its polar and apolar parts by the
-  classifier's atom classes (as in [`--polar`](#polarnonpolar-summary---polar)),
-  and the area of each chain.
+Everything else in the input is copied unchanged. The two new columns go into the first `_atom_site` loop, and two categories are added at the end of the data block that holds it: `_zsasa_parameters` (`algorithm`, `classifier`, `probe_radius`, and `n_points` or `n_slices`) and the loop `_zsasa_results` with the total area, its polar and apolar parts by the classifier's atom classes (as in [`--polar`](#polarnonpolar-summary---polar)) and the area of each chain.
 
 ```text
 _atom_site.pdbx_PDB_model_num
@@ -236,29 +190,9 @@ chain A 4834.716
 #
 ```
 
-A file that zsasa has already annotated can be used as input again: the
-values of the existing `zsasa_value` and `zsasa_radius` columns are replaced,
-and earlier `_zsasa_*` categories in the block (and in the blocks before it)
-are removed before the new ones are written, so a second run with the same
-options gives the same file. The chain IDs in `_zsasa_results` are
-`label_asym_id`, or `auth_asym_id` with `--auth-chain`. The values are the
-same as those of the JSON output, rounded to three decimals; with
-`--model=all`, every model is part of the calculation and has values.
+On a second run, earlier `_zsasa_*` categories in the block (and in the blocks before it) are removed before the new ones are written. The chain IDs in `_zsasa_results` are `label_asym_id`, or `auth_asym_id` with `--auth-chain`. The values are those of the JSON output, rounded; with `--model=all` every model is part of the calculation and has values. zsasa does not write FreeSASA's per-residue `_freeSASA_rsa` category; use `--format=rsa` for residue values.
 
-This is the format that FreeSASA writes with `--format=cif`, with the
-columns and categories named `zsasa` instead of `FreeSASA`. zsasa does not
-write the per-residue `_freeSASA_rsa` category; use `--format=rsa` for
-residue values. For PDB input, see [Annotated PDB](#annotated-pdb-calc---formatpdb).
-
-### Annotated PDB (`calc --format=pdb`)
-
-`--format=pdb` writes the input PDB file back with the radius of every atom
-in the occupancy column (55-60) and its area in the temperature factor
-(B-factor) column (61-66), the convention of FreeSASA's PDB output, so a
-viewer can color the structure by area. The input must be PDB (`.pdb`,
-`.ent`, also compressed with `.gz` or `.zst`); the output is uncompressed
-text, and the output file name must not end in `.gz` or `.zst`. Without an
-output file, `calc` writes `output.pdb`.
+#### Annotated PDB {#annotated-pdb-calc---formatpdb}
 
 ```bash
 zsasa calc --format=pdb structure.pdb structure_sasa.pdb
@@ -275,28 +209,9 @@ ATOM      1  N   MET A   1      27.340  24.430   2.614  1.64 17.42           N
 ATOM      2  CA  MET A   1      26.266  25.413   2.842  1.88 16.22           C
 ```
 
-A PDB record has no room for a missing value, so, unlike
-[`--format=cif`](#annotated-mmcif-calc---formatcif), only the atoms that were
-part of the calculation are written. The ATOM and HETATM records of the
-others (with the defaults: hydrogens, HETATM records, water, models after the
-first, alternate locations that `--altloc` did not select, and with
-`--chain` the other chains) are dropped, together with:
+A PDB record has no room for a missing value, so only the atoms of the calculation are written. With the ATOM and HETATM records of the others go their ANISOU, SIGATM and SIGUIJ records, MODEL blocks and TER records left without atoms, CONECT records that name a dropped atom, and the MASTER record, whose counts no longer hold. Every other record is copied unchanged. The `REMARK 999 ZSASA` lines go after the HEADER record (or at the top of a file without one). An area of 1000 Å² or more is written with one decimal to fit the six columns; one of 10,000 Å² or more stops the command with `ValueTooWide`.
 
-- their ANISOU, SIGATM and SIGUIJ records,
-- MODEL blocks and TER records left without atoms,
-- CONECT records that name a dropped atom,
-- the MASTER record, whose counts no longer hold.
-
-Every other record is copied unchanged. `REMARK 999 ZSASA` lines that
-describe the columns and the calculation are added after the HEADER record
-(or at the top of a file without one); a file that zsasa has already
-annotated can be used as input again, and its earlier `REMARK 999 ZSASA`
-lines are replaced. Values have two decimals; an area of 1000 Å² or more is
-written with one decimal to fit the six columns, and one of 10,000 Å² or more
-stops the command with `ValueTooWide`.
-
-The `freesasa`, `rsa`, `cif` and `pdb` formats are available for single `calc` runs only.
-Batch output remains `json`, `compact`, `csv`, or `jsonl`.
+The `freesasa`, `rsa`, `cif` and `pdb` formats are for `calc` only; `batch` writes `json`, `compact`, `csv` or `jsonl`.
 
 ### Trajectory Output (CSV)
 
@@ -393,4 +308,6 @@ Polar/Nonpolar SASA by atom class (classifier: NACCESS):
 
 An `Unknown` line (`Unknown:  <area> Å² - <n> residues (excluded from %)`) is added only when the structure has non-standard residues with SASA; the percentages leave them out.
 
-**By atom class.** The second block adds up atoms by the polarity class that the active classifier gives each of them, so it depends on `--classifier`. It is the split of the `Non-polar` and `All polar` columns of the [RSA text format](#rsa-text-calc---formatrsa): its two areas are the last two values of the `TOTAL` row. Atoms that the classifier does not class are classed by element (N, O, P and S polar, everything else nonpolar); when there are any, a line `(<n> atoms without a class from the classifier are classed by element)` follows. The two blocks answer different questions and do not agree: the carbon atoms of a polar residue count as polar in the first block and as nonpolar in the second.
+**By atom class.** The second block adds up atoms by the polarity class that the active classifier gives each of them, so it depends on `--classifier`: NACCESS classes sulfur as nonpolar where CCD, ProtOr and OONS class it as polar, and OONS classes carbonyl carbon as polar. An atom the classifier does not class (hydrogens, ligands outside its tables) is classed by element: N, O, P and S polar, everything else nonpolar; when there are any, a line `(<n> atoms without a class from the classifier are classed by element)` follows. The same atom classes give the `Non-polar` and `All polar` columns of the [RSA text format](#rsa-text-calc---formatrsa) (the last two values of its `TOTAL` row), the annotated mmCIF totals and the [JSONL polar split](../guide/batch.md#polar-split).
+
+The two blocks answer different questions and do not agree: the carbon atoms of a polar residue count as polar in the first block and as nonpolar in the second.

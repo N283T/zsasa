@@ -123,17 +123,17 @@ result = calculate_sasa(coords, radii, n_points=200)
 
 ## Bitmask LUT Optimization
 
-The Shrake-Rupley algorithm supports an optional **bitmask lookup table (LUT)** optimization that significantly improves performance, especially for large structures and MD trajectories. This approach is inspired by [Lahuta](https://github.com/bisejdiu/lahuta), which demonstrated the effectiveness of bitmask-based neighbor occlusion for SASA calculations.
+Shrake-Rupley can use a **bitmask lookup table (LUT)**, which speeds up batches, MD trajectories and large structures. The approach is inspired by [Lahuta](https://github.com/bisejdiu/lahuta).
 
 ### How It Works
 
-In standard SR, each neighbor's occlusion of test points is computed individually by distance checks. The bitmask LUT approach replaces this with precomputed bitmask patterns:
+Standard SR tests every test point against every neighbor by distance. The LUT replaces those tests with precomputed masks:
 
 1. **Precompute**: for each direction cell and each bin of the cap opening, a bitmask encodes which test points on the sphere a neighbor occludes
 2. **Lookup**: during the calculation, the mask is fetched from the cell and bin of each neighbor
 3. **Combine**: each mask clears its points from the visible bits (`visible &= ~mask`), one operation per 64 test points, and the bits left are counted
 
-This converts the inner loop from per-point floating-point comparisons to bulk bitwise operations. [How zsasa computes SASA](../how-it-works.md#the-bitmask-lookup-table) walks through it with figures, including an interactive comparison of the table and filter modes.
+[How zsasa computes SASA](../how-it-works.md#the-bitmask-lookup-table) walks through it with figures, including an interactive comparison of the table and filter modes.
 
 ### Table and Filter Modes
 
@@ -146,7 +146,7 @@ This converts the inner loop from per-point floating-point comparisons to bulk b
 
 In `filter` mode the table holds two masks for each cell instead of one: the test points that every neighbor falling into the cell occludes, and the test points that some neighbor in the cell could occlude. A point in the first mask is buried, and a point outside the second is not touched by that neighbor, both without a distance calculation. Only the points in between, near the edge of the neighbor's shadow, go through the distance test, with the arithmetic of standard SR. The output is that of a run without `--bitmask`, in `f32` and in `f64`, in less time. `table` mode is faster still.
 
-`--use-bitmask` is the older spelling of `--bitmask=table` and keeps working; it cannot be combined with `--bitmask=filter`. The experimental options described below (bias correction, trajectory LUT reuse modes, and adaptive SR in `batch`) belong to `table` mode and are rejected with `--bitmask=filter`.
+`--use-bitmask` is the older spelling of `--bitmask=table` and cannot be combined with `--bitmask=filter`. The experimental options below (bias correction, trajectory LUT reuse modes, adaptive SR in `batch`) belong to `table` mode and are rejected with `--bitmask=filter`.
 
 ### Performance
 
@@ -193,30 +193,25 @@ This leaves fully buried (`f = 0`) and fully exposed (`f = 1`) atoms unchanged, 
 
 ### Trajectory LUT Reuse Modes
 
-Trajectory bitmask mode reuses one prebuilt LUT by default for maximum throughput:
+`--bitmask-lut-mode` (`traj` with `--bitmask=table`) chooses how the table is reused across frames, for experiments that separate LUT reuse from its quantization:
 
-```bash
-zsasa traj --bitmask=table --bitmask-lut-mode=single trajectory.xtc topology.pdb
-```
-
-For experiments that need to separate LUT reuse from bitmask quantization, trajectory mode also supports:
-
-- `single` — default; build one LUT and reuse it for all frames.
-- `per-frame` — rebuild the bitmask LUT for each processed frame. This is slower and mainly useful as a validation/control mode.
-- `cycle` — prebuild a small deterministic set of rotated test-point LUT variants and cycle frames through them. This keeps LUT reuse while decorrelating the fixed test-point quantization pattern across adjacent frames.
+| Mode | Table |
+|------|-------|
+| `single` (default) | One table, built once and reused for every frame: the fastest |
+| `per-frame` | Rebuilt for every frame: slower, mainly a validation control |
+| `cycle` | A small fixed set of tables with rotated test points, used in turn, so adjacent frames do not share one quantization pattern |
 
 ```bash
 zsasa traj --bitmask=table --bitmask-lut-mode=cycle trajectory.xtc topology.pdb
 ```
 
-`cycle` changes bitmask approximation details and should be treated as an experimental accuracy mode. Use exact SR when maximum numerical agreement is required.
+`cycle` changes the approximation and is an experimental accuracy mode; use standard SR (or `filter` mode) when the closest numerical agreement matters.
 
 ### Constraints
 
 - **SR algorithm only** — not available for Lee-Richards
 - **Supported n_points**: 1–1024
-- **Correction mode**: requires `--bitmask=table`, is disabled by default and is planned for removal
-- **Trajectory LUT modes**: `single` is the default; `per-frame` and `cycle` require `--bitmask=table`
+- **Bias correction, `per-frame` and `cycle`**: `--bitmask=table` only
 - Lahuta's bitmask mode supports 64, 128 and 256 points; zsasa supports any value in range
 
 ### When to Use
