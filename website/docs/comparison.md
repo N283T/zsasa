@@ -13,7 +13,7 @@ How `zsasa` compares with FreeSASA, RustSASA, and Lahuta for SASA-focused workfl
 | Language | Zig | C/C++ | Rust | C++ |
 | Algorithms | Shrake-Rupley + Lee-Richards | Shrake-Rupley + Lee-Richards | Shrake-Rupley | Shrake-Rupley |
 | Precision | f64/f32 selectable | f64 | f32 | f64 |
-| Bitmask/LUT mode | ✅ 1-1024 points | — | — | ✅ 64/128/256 only |
+| Bitmask/LUT mode | ✅ table and filter, 1-1024 points | — | — | ✅ 64/128/256 only |
 | Structure input for SASA | PDB, mmCIF, BinaryCIF, SDF/MOL, JSON | PDB, mmCIF | PDB, mmCIF | AF2 model CIF/PDB |
 | Directory / batch mode | ✅ native workflow/batch | ❌ single file only | ✅ native | ✅ native |
 | Multi-chain SASA | ✅ | ✅ | ✅ | ❌ chain `A` hardcoded in SASA kernel |
@@ -30,11 +30,11 @@ How `zsasa` compares with FreeSASA, RustSASA, and Lahuta for SASA-focused workfl
 
 ## Bitmask LUT mode
 
-`zsasa` includes a bitmask lookup-table mode for high-throughput SR calculations. It is an approximation, not a numerically identical replacement for exact SR mode. In the current pinned static validation set, bitmask f64 at 128 points reached R² = 0.999811, mean relative difference = 0.662%, and max relative difference = 2.02% versus FreeSASA.
+`zsasa` uses a bitmask lookup table of occluded sphere points in two ways. The filter mode (`--bitmask=filter`) lets the table decide only the points it can decide for every neighbor position and sends the rest through the distance test, so it returns the areas of the standard SR mode, about four times faster. The table mode (`--bitmask=table`) lets the table decide every point. It is a little faster, but it is an approximation: in the static validation set, table f64 at 128 points reached R² = 0.999811, mean relative difference = 0.662%, and max relative difference = 2.02% versus FreeSASA. Lahuta's bitmask mode shows a similar offset (mean 0.732% at 128 points).
 
 | Tool | Bitmask support | Point-count support |
 | --- | --- | --- |
-| zsasa | ✅ | 1-1024 |
+| zsasa | ✅ table and filter | 1-1024 |
 | Lahuta | ✅ | 64, 128, 256 |
 | RustSASA | — | — |
 | FreeSASA | — | — |
@@ -51,7 +51,7 @@ RustSASA relies on `pdbtbx`; the benchmark input preparation had to normalize la
 
 FreeSASA has no native directory mode. The current pinned batch benchmarks therefore use `freesasa_batch`, a thin wrapper around the pinned FreeSASA C API, so that comparisons are multi-file workloads rather than shell loops.
 
-Results at 10 threads and 128 sphere points, from the `zsasa` 0.12.1 suite:
+Results at 10 threads and 128 sphere points, from the `zsasa` 0.15.0 suite:
 
 <div data-chart="batch/bars"></div>
 

@@ -26,7 +26,7 @@
           <div><b>{{fact:ecoli_rss}}<i>MiB</i></b><span class="label">peak RSS</span></div>
         </div>
         <p class="hud__note">
-          <i>E.&nbsp;coli</i> AlphaFold proteome, {{fact:ecoli_structures}} structures. zsasa 0.12.1, bitmask f32, 10 threads, Apple M4.
+          <i>E.&nbsp;coli</i> AlphaFold proteome, {{fact:ecoli_structures}} structures. zsasa 0.15.0, bitmask filter mode (f32), 10 threads, Apple M4.
           <a href="{{doc:benchmarks/index}}">Methods</a>
         </p>
       </div>
@@ -40,7 +40,7 @@
     </div>
     <div class="strip label">
       <div class="wrap">
-        <span>Shrake–Rupley</span><span>Lee–Richards</span><span>f64 / f32 / bitmask</span>
+        <span>Shrake–Rupley</span><span>Lee–Richards</span><span>f64 / f32 / bitmask filter / table</span>
         <span>mmCIF · PDB · XTC · DCD</span><span>CLI · Python · Zig</span>
       </div>
     </div>
@@ -188,8 +188,8 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
         <span class="tag">// 03 · Throughput</span>
         <h2>Faster, in a fraction of the memory.</h2>
         <p>
-          Whole AlphaFold proteomes, timed end to end: parsing, SASA and output. Exact f64 and f32 modes target matched Shrake–Rupley outputs;
-          bitmask modes are a throughput-oriented approximation with a validated envelope.
+          Whole AlphaFold proteomes, timed end to end: parsing, SASA and output. The standard f64 and f32 modes match FreeSASA under matched settings;
+          the bitmask filter mode returns the same areas about four times faster, and the table mode trades about 0.7% of the area for a little more speed.
         </p>
         <a class="more" href="{{doc:benchmarks/batch}}">Batch benchmarks →</a>
       </header>

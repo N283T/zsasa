@@ -142,7 +142,7 @@ zsasa batch structures/ results.jsonl \
   --format=jsonl \
   --threads=40 \
   --precision=f32 \
-  --bitmask=table
+  --bitmask=filter
 ```
 
 This can improve throughput on fast local SSDs, but the best value is machine- and dataset-dependent. Higher thread counts increase memory use and may stop helping once storage or CPU scheduling becomes saturated.

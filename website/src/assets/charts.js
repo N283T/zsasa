@@ -198,7 +198,9 @@
     const ext = (k, e) => [Math.min(...pts.map((p) => p[k] - (p[e] || 0))), Math.max(...pts.map((p) => p[k] + (p[e] || 0)))];
     const [x0, x1] = ext("x", "ex"), [y0, y1] = ext("y", "ey");
     const m = { t: 14, r: 18, b: 44, l: 0 };
-    const mk = (def, a, b, r0, r1, n) => (def.scale === "log" ? log(a, b, r0, r1) : linear(a - (b - a) * 0.08, b + (b - a) * 0.08, r0, r1, n));
+    // Pad the data range by 8%, but do not pad a non-negative quantity below zero.
+    const lo = (a, b) => (a >= 0 ? Math.max(0, a - (b - a) * 0.08) : a - (b - a) * 0.08);
+    const mk = (def, a, b, r0, r1, n) => (def.scale === "log" ? log(a, b, r0, r1) : linear(lo(a, b), b + (b - a) * 0.08, r0, r1, n));
     let ys = mk(yDef, y0, y1, H - m.b, m.t, 6);
     m.l = leftMargin(ys);
     const xs = mk(xDef, x0, x1, m.l, c.W - m.r, (c.W - m.l) / 110);
@@ -212,13 +214,21 @@
       boxes.push([q.x - 8, q.y - 8, q.x + 8, q.y + 8]);
     }
     const hit = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
-    for (const q of P) {
+    // Labels go on in order of the "label" rank the exporter gives (lowest first), so the
+    // series a page is about keep theirs when neighbours crowd them out.
+    const order = [...P].sort((u, v) => (u.p.label ?? 9) - (v.p.label ?? 9));
+    for (const q of order) {
       const w = q.p.name.length * 6.5 + 4;
       const options = [
         [q.x + 11, q.y + 4, "start", [q.x + 9, q.y - 8, q.x + 11 + w, q.y + 8]],
         [q.x - 11, q.y + 4, "end", [q.x - 11 - w, q.y - 8, q.x - 9, q.y + 8]],
         [q.x, q.y - 12, "middle", [q.x - w / 2, q.y - 24, q.x + w / 2, q.y - 9]],
         [q.x, q.y + 21, "middle", [q.x - w / 2, q.y + 9, q.x + w / 2, q.y + 24]],
+        // Further out, clear of a marker that sits right next to this one.
+        [q.x + 19, q.y + 4, "start", [q.x + 17, q.y - 8, q.x + 19 + w, q.y + 8]],
+        [q.x - 19, q.y + 4, "end", [q.x - 19 - w, q.y - 8, q.x - 17, q.y + 8]],
+        [q.x + 9, q.y - 10, "start", [q.x + 7, q.y - 22, q.x + 9 + w, q.y - 7]],
+        [q.x + 9, q.y + 19, "start", [q.x + 7, q.y + 7, q.x + 9 + w, q.y + 22]],
       ];
       const fit = options.find(([, , , b]) => b[0] >= m.l && b[2] <= c.W - 2 && b[1] >= 0 && b[3] <= H - m.b && !placed.some((o) => hit(b, o)) && !boxes.some((o, i) => P[i] !== q && hit(b, o)));
       if (fit) {

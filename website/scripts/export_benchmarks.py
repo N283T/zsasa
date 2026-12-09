@@ -5,9 +5,8 @@ the benchmark repository and writes compact chart specifications to
 ``website/data/benchmarks/*.json``. The site builder inlines those specs into the
 benchmark pages; ``website/src/assets/charts.js`` draws them.
 
-Run it with the benchmark repository's environment, because the validation data
-is loaded through that repository's own loader so the website uses exactly the
-runs adopted for the published figures:
+Run it with the benchmark repository's environment; the validation helpers and
+DuckDB come from there:
 
     uv run --project ../zsasa-benchmarks python website/scripts/export_benchmarks.py ../zsasa-benchmarks
 """
@@ -17,16 +16,21 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import subprocess
 import sys
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 OUT = Path(__file__).resolve().parents[1] / "data" / "benchmarks"
 
-ZSASA_VERSION = "0.12.1"
+ZSASA_VERSION = "0.15.0"
+V = ZSASA_VERSION.replace(".", "_")
+# Validation runs of this version, as adopted for the paper.
+VALIDATION_RUN_SET = "v0_15_0_validation"
 
 # SwissProt is reported under the passive disk I/O policy, as in the paper: the benchmark
 # machine scans every file on first open, and the default policy slows that scan down.
@@ -37,13 +41,9 @@ BATCH_DATASETS = {
     "UP000005640_9606_HUMAN_v6_cif": "Human AFDB, mmCIF",
     SWISSPROT: "SwissProt AFDB",
 }
-# zsasa mmCIF parser-path variants are bitmask f32 runs; their names do not say so.
-BITMASK_VARIANTS = {
-    "zsasa_0_12_1_generic_read",
-    "zsasa_0_12_1_generic_mmap",
-    "zsasa_0_12_1_af_fast_read",
-    "zsasa_0_12_1_af_fast_mmap",
-}
+# zsasa mmCIF parser-path variants: "<parser>_<io>" is the table mode in f32 and
+# "<parser>_<io>_filter" the filter mode in f32; their names do not say so.
+PARSER_PATH = re.compile(r"zsasa_\d+_\d+_\d+_(generic|af_fast)_(read|mmap)(_filter)?$")
 TRAJECTORIES = ["5wvo_C", "6sup_A", "5vz0_A"]
 POINTS = [64, 128, 256, 512, 1024]
 
@@ -60,7 +60,76 @@ def tool_of(variant: str) -> str:
 
 
 def mode_of(variant: str) -> str:
-    return "bitmask" if "bitmask" in variant or variant in BITMASK_VARIANTS else "exact"
+    """standard, filter (the table as a filter) or table (the bitmask table mode)."""
+    if not variant.startswith("zsasa"):
+        return "table" if "bitmask" in variant else "standard"
+    if "filter" in variant:
+        return "filter"
+    if "bitmask" in variant or PARSER_PATH.match(variant):
+        return "table"
+    return "standard"
+
+
+def display_name(variant: str, name: str) -> str:
+    """Series name without the version, with the bitmask table mode called table."""
+    name = re.sub(r"^zsasa \d+\.\d+\.\d+ ", "zsasa ", name)
+    if not variant.startswith("zsasa"):
+        return name
+    if m := PARSER_PATH.match(variant):
+        path = name.removeprefix("zsasa ").removesuffix(" filter")
+        return f"zsasa {path}, {'filter' if m.group(3) else 'table'} f32"
+    if variant.startswith(("zsasa_mdtraj", "zsasa_mdanalysis")):
+        return re.sub(
+            r" (bitmask|filter)$",
+            lambda m: ", " + ("table" if m.group(1) == "bitmask" else "filter"),
+            name,
+        )
+    return name.replace(" bitmask ", " table ")
+
+
+def marker(variant: str, name: str) -> dict[str, str | bool]:
+    """Marker shape, fill and line dash that tell apart series sharing a tool colour.
+
+    Circles are the standard mode and diamonds the bitmask modes, with a solid line
+    for the filter mode and a dashed one for the table mode. Hollow markers are f32.
+    Squares and triangles are the Python integrations and the mmCIF parser paths.
+    """
+    mode = mode_of(variant)
+    dash = "dash" if mode == "table" else ""
+    if m := PARSER_PATH.match(variant):
+        shape, hollow = (
+            ("triangle" if m.group(1) == "af_fast" else "square"),
+            m.group(2) == "mmap",
+        )
+    elif variant.startswith("zsasa_md"):  # Python integrations, all f64
+        shape, hollow = (
+            ("square" if "mdtraj" in variant else "triangle"),
+            mode != "standard",
+        )
+    else:
+        shape, hollow = ("circle" if mode == "standard" else "diamond"), "f32" in name
+    if "correction" in name or "corrected" in name:
+        dash = "dot"
+    return {"shape": shape, "hollow": hollow, "dash": dash}
+
+
+# Label rank in scatter charts: the headline pair of the paper (f64 and filter f32)
+# is labelled first, so its labels survive when nearby points crowd the chart.
+HEADLINE = ("f64", "filter f32")
+
+
+def label_rank(name: str) -> int:
+    return 0 if name.removeprefix("zsasa ").removeprefix("CLI ") in HEADLINE else 1
+
+
+def series_meta(row: dict[str, str]) -> dict[str, str | bool]:
+    name = display_name(row["variant"], row["display_name"])
+    return {
+        "name": name,
+        "tool": tool_of(row["variant"]),
+        "mode": mode_of(row["variant"]),
+        "label": label_rank(name),
+    } | marker(row["variant"], name)
 
 
 def sig(value: float, digits: int = 4) -> float:
@@ -88,45 +157,6 @@ class Tables:
     def rows(self, name: str) -> list[dict[str, str]]:
         with (self.dir / f"{name}.csv").open() as handle:
             return list(csv.DictReader(handle))
-
-
-def marker(variant: str, name: str) -> dict[str, str | bool]:
-    """Marker shape, fill and line dash that tell apart series sharing a tool colour."""
-    bitmask = mode_of(variant) == "bitmask"
-    if variant in BITMASK_VARIANTS:  # mmCIF parser paths
-        shape, hollow, dash = (
-            ("triangle" if "af_fast" in variant else "square"),
-            "mmap" in variant,
-            "",
-        )
-    elif variant.startswith("zsasa_md"):  # Python integrations
-        shape, hollow, dash = (
-            ("square" if "mdtraj" in variant else "triangle"),
-            bitmask,
-            "dash" if bitmask else "",
-        )
-    else:
-        shape, hollow, dash = (
-            ("diamond" if bitmask else "circle"),
-            "f32" in name,
-            "dash" if bitmask else "",
-        )
-    if "corrected" in name:
-        dash = "dot"
-    return {"shape": shape, "hollow": hollow, "dash": dash}
-
-
-def series_meta(
-    row: dict[str, str], keep_version: bool = False
-) -> dict[str, str | bool]:
-    name = row["display_name"]
-    if not keep_version:
-        name = name.replace(f"zsasa {ZSASA_VERSION} ", "zsasa ")
-    return {
-        "name": name,
-        "tool": tool_of(row["variant"]),
-        "mode": mode_of(row["variant"]),
-    } | marker(row["variant"], name)
 
 
 def throughput_err(row: dict[str, str], key: str) -> float:
@@ -191,7 +221,7 @@ def export_batch(t: Tables) -> dict:
                     if col == thr
                     else (num(r, "peak_rss_stddev_mib") or 0.0)
                 )
-                entry = series_meta(r, keep_version=key == SWISSPROT) | {
+                entry = series_meta(r) | {
                     "v": sig(num(r, col)),
                     "e": sig(err, 3),
                 }
@@ -218,8 +248,9 @@ def export_batch(t: Tables) -> dict:
     }
 
     story = [
-        "zsasa_0_12_1_f64",
-        "zsasa_0_12_1_bitmask_f32",
+        f"zsasa_{V}_f64",
+        f"zsasa_{V}_filter_f32",
+        f"zsasa_{V}_bitmask_f32",
         "freesasa_batch",
         "rustsasa",
         "lahuta_bitmask",
@@ -285,7 +316,7 @@ def export_batch(t: Tables) -> dict:
                 }
                 err = errors.get(col, lambda r: 0.0)
                 series.append(
-                    series_meta(rows[0], keep_version=key == SWISSPROT)
+                    series_meta(rows[0])
                     | {
                         "pts": [
                             [int(r["threads"]), sig(num(r, col)), sig(err(r), 3)]
@@ -329,7 +360,7 @@ def export_batch(t: Tables) -> dict:
             + [f"vs {n}" for _, n in comparators],
             "rows": [
                 [
-                    series_meta(r, keep_version=key == SWISSPROT)["name"],
+                    series_meta(r)["name"],
                     fmt(num(r, "runtime_mean_s"), 3),
                     fmt(num(r, thr), 0),
                     fmt(num(r, "peak_rss_mean_mib")),
@@ -343,7 +374,7 @@ def export_batch(t: Tables) -> dict:
         }
 
     def headline(key: str) -> dict[str, str]:
-        r = next(r for r in t10[key] if r["variant"] == "zsasa_0_12_1_bitmask_f32")
+        r = next(r for r in t10[key] if r["variant"] == f"zsasa_{V}_filter_f32")
         return {
             "structures": f"{int(r['expected_count']):,}",
             "runtime": f"{num(r, 'runtime_mean_s'):.1f}",
@@ -353,7 +384,7 @@ def export_batch(t: Tables) -> dict:
             "speedup": f"{num(r, 'runtime_speedup_vs_freesasa'):.2f}",
         }
 
-    # Headline numbers quoted on the landing page: zsasa bitmask f32 at 10 threads.
+    # Headline numbers quoted on the landing page: zsasa filter f32 at 10 threads.
     facts = {
         f"{p}_{k}": v
         for p, key in (("ecoli", "E. coli AFDB"), ("human", "Human AFDB"))
@@ -368,7 +399,10 @@ def export_batch(t: Tables) -> dict:
 def export_md(t: Tables) -> dict:
     summary = defaultdict(list)
     for row in t.rows("md_summary"):
-        summary[row["dataset_label"]].append(row)
+        # The trajectory table-mode runs use the experimental bias correction; like the
+        # paper, the site reports the standard and filter modes and leaves those to the archive.
+        if mode_of(row["variant"]) != "table":
+            summary[row["dataset_label"]].append(row)
     scaling = defaultdict(lambda: defaultdict(list))
     for row in t.rows("md_thread_scaling"):
         scaling[row["dataset_label"]][(row["variant"], row["bitmask_variant"])].append(
@@ -459,8 +493,8 @@ def export_md(t: Tables) -> dict:
     native = [
         ("zsasa_cli_f64", ""),
         ("zsasa_cli_f32", ""),
-        ("zsasa_cli_bitmask_f64", "single_corrected"),
-        ("zsasa_cli_bitmask_f32", "single_corrected"),
+        ("zsasa_cli_filter_f64", ""),
+        ("zsasa_cli_filter_f32", ""),
     ]
     views = {}
     for i, name in enumerate(TRAJECTORIES):
@@ -488,8 +522,7 @@ def export_md(t: Tables) -> dict:
     charts["overcommit"] = {
         "type": "line",
         "title": "Native zsasa beyond the core count",
-        "note": "Worker counts above the 10 logical CPUs of the benchmark machine. 128 sphere points, three-run means. "
-        "Bitmask runs use the single-LUT mode with the experimental bias correction.",
+        "note": "Worker counts above the 10 logical CPUs of the benchmark machine. 128 sphere points, three-run means.",
         "x": {"label": "Worker threads", "values": [10, 20, 40]},
         "controls": [{"label": "Trajectory", "options": labels}],
         "views": views,
@@ -508,7 +541,7 @@ def export_md(t: Tables) -> dict:
             + [f"vs {n}" for _, n in comparators],
             "rows": [
                 [
-                    r["display_name"],
+                    display_name(r["variant"], r["display_name"]),
                     fmt(num(r, "runtime_mean_s"), 2),
                     fmt(num(r, fps)),
                     fmt(num(r, "peak_rss_mean_mib"), 0),
@@ -538,7 +571,14 @@ def export_single(t: Tables) -> dict:
     atoms = {s: int(rows[0]["n_atoms"]) for s, rows in t10["PDB"].items()}
     structures = sorted(atoms, key=atoms.get)
     structure_labels = [f"{s} ({atoms[s]:,} atoms)" for s in structures]
-    story = ["zsasa_f64", "zsasa_bitmask_f32", "freesasa", "rustsasa", "pdbtools_jl"]
+    story = [
+        "zsasa_f64",
+        "zsasa_filter_f32",
+        "zsasa_bitmask_f32",
+        "freesasa",
+        "rustsasa",
+        "pdbtools_jl",
+    ]
     metrics = [
         ("Runtime", "runtime_mean_s", "runtime_stddev_s", "Runtime (s)", "s", 3),
         (
@@ -717,35 +757,75 @@ def band(pv, tables, reference: str, candidates: list[tuple[str, str]]) -> list[
     return series
 
 
-def export_validation(bench: Path, t: Tables) -> dict:
+@dataclass(frozen=True)
+class ValidationTable:
+    """Total SASA of every structure or frame at one sphere-point count, one column per run."""
+
+    points: int
+    rows: list[dict[str, str]]
+
+
+def validation_column(
+    kind: str, tool: str, precision: str, mode: str, variant: str
+) -> str:
+    if tool == "freesasa_batch":
+        return "freesasa"
+    if tool in ("mdtraj", "rustsasa") or tool.startswith(
+        ("zsasa_mdtraj", "zsasa_mdanalysis")
+    ):
+        return tool
+    if tool == "lahuta":
+        return "lahuta_bitmask" if mode == "bitmask" else "lahuta"
+    prefix = "zsasa_cli" if kind == "trajectory_validation" else "zsasa"
+    if mode == "bitmask_filter":
+        return f"{prefix}_filter_{precision}"
+    if mode == "bitmask":
+        return f"{prefix}_bitmask_{precision}" + (f"_{variant}" if variant else "")
+    return f"{prefix}_{precision}"
+
+
+def load_validation(db: Path, kind: str) -> list[ValidationTable]:
+    """Shrake-Rupley validation runs of the adopted run set, pivoted by sphere-point count."""
+    import duckdb  # noqa: PLC0415 (from the benchmark repository's environment)
+
+    con = duckdb.connect(str(db), read_only=True)
+    records = con.execute(
+        """
+        select r.tool_id, r.precision, r.mode, coalesce(r.variant, ''), r.n_points,
+               v.structure_id, v.total_sasa
+        from validation_results v join benchmark_runs r using (run_id)
+        where r.benchmark_kind = ? and r.source_path like ? and r.n_points is not null
+        """,
+        [kind, f"%/{VALIDATION_RUN_SET}/%"],
+    ).fetchall()
+    con.close()
+    by_points: dict[int, dict[str, dict[str, str]]] = defaultdict(dict)
+    for tool, precision, mode, variant, points, item, sasa in records:
+        column = validation_column(kind, tool, precision, mode, variant)
+        row = by_points[points].setdefault(item, {"structure": item})
+        assert column not in row, (kind, points, item, column)
+        row[column] = "" if sasa is None else str(sasa)
+    return [
+        ValidationTable(points, [rows[k] for k in sorted(rows)])
+        for points, rows in sorted(by_points.items())
+    ]
+
+
+def export_validation(bench: Path) -> dict:
     sys.path.insert(0, str(bench / "scripts"))
     import plot_validation_figures as pv  # noqa: PLC0415 (benchmark repository module)
 
     db = bench / "results" / "benchmark.duckdb"
-    static = sorted(
-        pv.load_validation_tables_from_db(
-            db,
-            benchmark_kind="validation",
-            reference_tool_id="freesasa_batch",
-            reference_column="freesasa",
-            algorithm="sr",
-        ),
-        key=lambda x: x.points,
-    )
-    md = sorted(
-        pv.load_validation_tables_from_db(
-            db,
-            benchmark_kind="trajectory_validation",
-            reference_tool_id="mdtraj",
-            reference_column="mdtraj",
-            algorithm="sr",
-        ),
-        key=lambda x: x.points,
-    )
+    static = load_validation(db, "validation")
+    md = load_validation(db, "trajectory_validation")
     by_points = {x.points: x for x in static}
     charts, tables = {}, {}
 
-    modes = [("zsasa_f64", "zsasa f64"), ("zsasa_bitmask_f32", "zsasa bitmask f32")]
+    modes = [
+        ("zsasa_f64", "zsasa f64"),
+        ("zsasa_filter_f32", "zsasa filter f32"),
+        ("zsasa_bitmask_f32", "zsasa table f32"),
+    ]
     dense_points = [128, 1024]
     rows0 = by_points[128].rows
     ids = [r["structure"].removeprefix("AF-").split("-F")[0] for r in rows0]
@@ -800,10 +880,7 @@ def export_validation(bench: Path, t: Tables) -> dict:
                     pv,
                     static,
                     "freesasa",
-                    [
-                        ("zsasa_f64", "zsasa f64"),
-                        ("zsasa_bitmask_f32", "zsasa bitmask f32"),
-                    ],
+                    modes,
                 )
             }
         },
@@ -823,6 +900,7 @@ def export_validation(bench: Path, t: Tables) -> dict:
                     "mdtraj",
                     [
                         ("zsasa_cli_f64", "zsasa CLI f64"),
+                        ("zsasa_cli_filter_f32", "zsasa CLI filter f32"),
                         ("zsasa_mdtraj", "zsasa + MDTraj"),
                     ],
                 )
@@ -831,7 +909,7 @@ def export_validation(bench: Path, t: Tables) -> dict:
     }
     charts["md-bitmask"] = {
         "type": "band",
-        "title": "Trajectory bitmask mode against exact zsasa",
+        "title": "Trajectory bitmask modes against the standard mode",
         "note": "1,001 frames of the 5wvo_C trajectory, relative to zsasa CLI f32 at the same sphere-point count. "
         "Lines are medians; bands span the 5th to 95th percentile.",
         "x": {"label": "Sphere points", "values": POINTS},
@@ -843,10 +921,11 @@ def export_validation(bench: Path, t: Tables) -> dict:
                     md,
                     "zsasa_cli_f32",
                     [
-                        ("zsasa_cli_bitmask_f32_single", "zsasa CLI bitmask f32"),
+                        ("zsasa_cli_filter_f32", "zsasa CLI filter f32"),
+                        ("zsasa_cli_bitmask_f32_single", "zsasa CLI table f32"),
                         (
                             "zsasa_cli_bitmask_f32_single_corrected",
-                            "zsasa CLI bitmask f32, experimental correction",
+                            "zsasa CLI table f32, experimental correction",
                         ),
                     ],
                 )
@@ -861,6 +940,9 @@ def export_validation(bench: Path, t: Tables) -> dict:
         for column, name in columns:
             for table in tables_:
                 if table.points not in (128, 1024):
+                    continue
+                # Lahuta's bitmask mode supports 64 to 256 points only.
+                if column == "lahuta_bitmask" and table.points > 256:
                     continue
                 s = pv.summarize_pair(table.rows, reference, column)
                 rows.append(
@@ -890,8 +972,10 @@ def export_validation(bench: Path, t: Tables) -> dict:
         [
             ("zsasa_f64", "zsasa f64"),
             ("zsasa_f32", "zsasa f32"),
-            ("zsasa_bitmask_f64", "zsasa bitmask f64"),
-            ("zsasa_bitmask_f32", "zsasa bitmask f32"),
+            ("zsasa_filter_f64", "zsasa filter f64"),
+            ("zsasa_filter_f32", "zsasa filter f32"),
+            ("zsasa_bitmask_f64", "zsasa table f64"),
+            ("zsasa_bitmask_f32", "zsasa table f32"),
             ("rustsasa", "RustSASA"),
             ("lahuta", "Lahuta"),
             ("lahuta_bitmask", "Lahuta bitmask"),
@@ -904,13 +988,17 @@ def export_validation(bench: Path, t: Tables) -> dict:
         [
             ("zsasa_cli_f64", "zsasa CLI f64"),
             ("zsasa_cli_f32", "zsasa CLI f32"),
-            ("zsasa_cli_bitmask_f32_single", "zsasa CLI bitmask f32"),
+            ("zsasa_cli_filter_f64", "zsasa CLI filter f64"),
+            ("zsasa_cli_filter_f32", "zsasa CLI filter f32"),
+            ("zsasa_cli_bitmask_f32_single", "zsasa CLI table f32"),
             (
                 "zsasa_cli_bitmask_f32_single_corrected",
-                "zsasa CLI bitmask f32, experimental correction",
+                "zsasa CLI table f32, experimental correction",
             ),
             ("zsasa_mdtraj", "zsasa + MDTraj"),
+            ("zsasa_mdtraj_filter", "zsasa + MDTraj, filter"),
             ("zsasa_mdanalysis", "zsasa + MDAnalysis"),
+            ("zsasa_mdanalysis_filter", "zsasa + MDAnalysis, filter"),
         ],
         "Agreement with MDTraj over 1,001 frames of the 5wvo_C trajectory.",
     )
@@ -947,7 +1035,7 @@ def main() -> None:
         "batch": export_batch(t),
         "md": export_md(t),
         "single": export_single(t),
-        "validation": export_validation(bench, t),
+        "validation": export_validation(bench),
     }
     for name, page in pages.items():
         path = OUT / f"{name}.json"
