@@ -223,6 +223,17 @@ def make_markdown() -> MarkdownIt:
     return md
 
 
+# Line icon shown before an admonition's title (ZBioKit sprite, synced by brand/site/sync.py).
+NOTE_ICONS = {
+    "note": "info",
+    "info": "info",
+    "tip": "check",
+    "warning": "warning",
+    "caution": "warning",
+    "danger": "warning",
+}
+
+
 def preprocess(text: str) -> str:
     """Translate the Docusaurus-flavoured syntax the docs use into plain HTML + Markdown."""
     text = FRONTMATTER.sub("", text)
@@ -232,9 +243,12 @@ def preprocess(text: str) -> str:
     def admonition(m: re.Match) -> str:
         kind = m.group(1)
         title = m.group(2) or m.group(3) or kind
+        icon = NOTE_ICONS[kind]
         return (
             f'<div class="note note--{kind}">\n'
-            f'<p class="note__t">{html.escape(title)}</p>\n\n{m.group(4)}\n\n</div>'
+            f'<p class="note__t"><svg class="zb-icon" aria-hidden="true">'
+            f'<use href="{BASE_PATH}img/zbiokit/icons.svg#zb-{icon}"/></svg>'
+            f"{html.escape(title)}</p>\n\n{m.group(4)}\n\n</div>"
         )
 
     def tabs(m: re.Match) -> str:

@@ -1753,3 +1753,26 @@
 .xcard__p {
   margin-bottom: 8px;
 }
+
+/* ---------- Icons ---------- */
+/* ZBioKit icons (sprite in static/img/zbiokit/icons.svg, .zb-icon in zbiokit.css). Line icons
+   sit before a small label at the 16 px minimum; filled icons head the capability cards. */
+
+:is(.label, .note__t) > .zb-icon {
+  width: 16px;
+  height: 16px;
+  margin-right: 0.6em;
+  vertical-align: -4px;
+}
+
+/* A hero readout label can wrap on a phone: keep the wrapped words clear of the icon. */
+.hud .label {
+  display: flex;
+  align-items: flex-start;
+}
+
+.feat > div > .zb-icon--lg {
+  display: block;
+  margin: 0 0 16px -3px; /* the drawing sits 2 of 24 units in: line its edge up with the text */
+  color: var(--ink-2);
+}
