@@ -1,4 +1,4 @@
-// synced from zbiokit-projects@d63ef8a by brand/site/sync.py; do not edit here
+// synced from zbiokit-projects@7894f5f by brand/site/sync.py; do not edit here
 // ZBioKit site shell: theme toggle (fires "themechange"), tabs, copy buttons, picture zoom, docs
 // menu and table of contents.
 // Source of truth: zbiokit-projects/brand/site/zbiokit.js. Do not edit the copy in a tool's

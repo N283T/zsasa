@@ -21,9 +21,9 @@
           <a class="cut cut--ghost" href="https://doi.org/10.64898/2026.06.29.733683">Read the preprint</a>
         </div>
         <div class="hud">
-          <div><b>{{fact:ecoli_speedup}}<i>×</i></b><span class="label">vs FreeSASA batch</span></div>
-          <div><b>{{fact:ecoli_throughput}}</b><span class="label">structures / s</span></div>
-          <div><b>{{fact:ecoli_rss}}<i>MiB</i></b><span class="label">peak RSS</span></div>
+          <div><b>{{fact:ecoli_speedup}}<i>×</i></b><span class="label"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-gauge"/></svg>vs FreeSASA batch</span></div>
+          <div><b>{{fact:ecoli_throughput}}</b><span class="label"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-speed"/></svg>structures / s</span></div>
+          <div><b>{{fact:ecoli_rss}}<i>MiB</i></b><span class="label"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-memory"/></svg>peak RSS</span></div>
         </div>
         <p class="hud__note">
           <i>E.&nbsp;coli</i> AlphaFold proteome, {{fact:ecoli_structures}} structures. zsasa 0.15.0, bitmask filter mode (f32), 10 threads, Apple M4.
@@ -59,7 +59,7 @@
         <a class="more" href="{{doc:python-api/index}}" style="margin-top:8px">Python API →</a>
       </header>
       <div>
-        <span class="sub label">Install</span>
+        <span class="sub label"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-download"/></svg>Install</span>
         <div class="tabs" data-tabs style="margin:0">
           <div class="tabs__list" role="tablist" aria-label="Install">
             <button type="button" role="tab" aria-selected="true">pip</button>
@@ -89,7 +89,7 @@ nix run github:N283T/zsasa -- calc structure.cif output.json
           </div>
         </div>
 
-        <span class="sub label">Use</span>
+        <span class="sub label"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-code"/></svg>Use</span>
         <div class="tabs" data-tabs style="margin:0">
           <div class="tabs__list" role="tablist" aria-label="Interface">
             <button type="button" role="tab" aria-selected="true">CLI</button>
@@ -230,31 +230,37 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
       </header>
       <div class="feat">
         <div>
+          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-surface-fill"/></svg>
           <span class="tag">Algorithms</span>
           <h3>Shrake–&#8288;Rupley and Lee–&#8288;Richards</h3>
           <p>Shrake–Rupley is fast and recommended; Lee–Richards is the precise alternative. Both run in f64 or f32.</p>
         </div>
         <div>
+          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-file-fill"/></svg>
           <span class="tag">Formats</span>
           <h3>mmCIF, PDB, JSON, XTC, DCD</h3>
           <p>Structure files in, JSON or CSV out. Trajectories with automatic unit conversion.</p>
         </div>
         <div>
+          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-atom-fill"/></svg>
           <span class="tag">Radii</span>
           <h3>CCD-aware classification</h3>
           <p>Hybridization-based radii for any chemical component, plus ProtOr, NACCESS, OONS and custom TOML tables.</p>
         </div>
         <div>
+          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-chart-fill"/></svg>
           <span class="tag">Analysis</span>
           <h3>Per-residue, RSA, polarity</h3>
           <p>Residue aggregation, relative accessibility and polar / nonpolar partitioning without extra tooling.</p>
         </div>
         <div>
+          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-trajectory-fill"/></svg>
           <span class="tag">Scale</span>
           <h3>Batch and trajectory native</h3>
           <p>Directory batch processing and streaming MD analysis are subcommands, not shell loops.</p>
         </div>
         <div>
+          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-package-fill"/></svg>
           <span class="tag">Platforms</span>
           <h3>Linux, macOS, Windows</h3>
           <p>A CLI binary, a Python package on PyPI, and a Zig library with interactive autodoc.</p>

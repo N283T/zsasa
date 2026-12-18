@@ -1,4 +1,4 @@
-/* synced from zbiokit-projects@d63ef8a by brand/site/sync.py; do not edit here */
+/* synced from zbiokit-projects@7894f5f by brand/site/sync.py; do not edit here */
 /* ZBioKit site shell: the shared look of every ZBioKit tool website.
    Tokens, type, nav, buttons, hero frame, sections, code, footer, docs layout and responsive rules.
    Source of truth: zbiokit-projects/brand/site/zbiokit.css. Do not edit the copy in a tool's
@@ -1570,6 +1570,27 @@ code .nw {
 .zoom__close svg {
   width: 14px;
   height: 14px;
+}
+
+/* ---------- Icons ---------- */
+/* The ZBioKit icons from img/zbiokit/icons.svg; they take the text colour. Line icons go next to
+   text; fill icons (#zb-NAME-fill) stand alone, larger: feature cards, stat tiles. */
+
+.zb-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 1.2em;
+  height: 1.2em;
+  vertical-align: -0.22em;
+}
+
+.zb-icon--lg {
+  width: 40px;
+  height: 40px;
+}
+
+.zb-icon--accent {
+  color: var(--accent);
 }
 
 /* ---------- Family ---------- */
