@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="logos/logo-corners-on-dark.svg">
-    <img src="logos/logo-corners-on-light.svg" alt="zsasa" width="440">
+    <source media="(prefers-color-scheme: dark)" srcset="logos/logo-inline-corners-on-dark.svg">
+    <img src="logos/logo-inline-corners-on-light.svg" alt="zsasa" width="440">
   </picture>
 </h1>
 

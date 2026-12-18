@@ -3,10 +3,10 @@
   <div class="wrap nav__in">
     <a class="brand" href="{{root}}">
       <span class="brand__word">
-        <img class="brand__logo brand__logo--dark" src="{{root}}img/logo-on-dark.svg" alt="zsasa" width="135" height="26">
-        <img class="brand__logo brand__logo--light" src="{{root}}img/logo-on-light.svg" alt="zsasa" width="135" height="26">
+        <img class="brand__logo brand__logo--dark" src="{{root}}img/logo-inline-notag-on-dark.svg" alt="zsasa" height="30">
+        <img class="brand__logo brand__logo--light" src="{{root}}img/logo-inline-notag-on-light.svg" alt="zsasa" height="30">
       </span>
-      <img class="brand__icon" src="{{root}}img/icon.svg" alt="zsasa" width="26" height="26">
+      <img class="brand__icon" src="{{root}}img/icon-accent.svg" alt="zsasa" width="26" height="26">
     </a>
     <ul class="nav__links">
       <li><a href="{{doc:getting-started}}"{{docs_current}}>Docs</a></li>
@@ -17,15 +17,15 @@
       <li><a class="ext" href="https://doi.org/10.64898/2026.06.29.733683">Preprint</a></li>
     </ul>
     <div class="nav__aux">
-      <a class="nav__m" href="{{doc:getting-started}}">Docs</a>
       <span class="nav__ver">v{{version}}</span>
       <a class="ext" href="https://github.com/N283T/zsasa">GitHub</a>
       <button class="iconbtn" type="button" data-theme-toggle aria-label="Toggle colour theme">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"/></svg>
       </button>
-      <button class="iconbtn menu-btn" type="button" data-menu aria-label="Open documentation menu" aria-expanded="false"{{menu_hidden}}>
+      <button class="iconbtn menu-btn" type="button" data-menu aria-label="Open documentation menu" aria-expanded="false">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h12M2 8h12M2 11.5h12" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
       </button>
     </div>
   </div>
 </header>
+{{menu_panel}}

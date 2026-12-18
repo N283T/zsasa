@@ -424,11 +424,11 @@ class Site:
     def expand(self, text: str) -> str:
         return TABLE.sub(self.table, CHART.sub(self.figure, text))
 
-    def sidebar(self, current: Page) -> str:
+    def sidebar(self, current: Page | None, root: str) -> str:
         def link(doc_id: str, label: str | None = None) -> str:
             page = self.pages[doc_id]
             cur = ' aria-current="page"' if page is current else ""
-            return f'<a href="{current.root}{page.path}"{cur}>{html.escape(label or page.label)}</a>'
+            return f'<a href="{root}{page.path}"{cur}>{html.escape(label or page.label)}</a>'
 
         out = []
         for group, items in NAV:
@@ -445,6 +445,13 @@ class Site:
                     out.append("</ul></li>")
             out.append("</ul></div>")
         return "\n".join(out)
+
+    def menu_panel(self, root: str) -> str:
+        """The phone menu of a page that has no documentation sidebar."""
+        return (
+            '<aside class="side side--menu" aria-label="Documentation">\n'
+            f"{self.sidebar(None, root)}\n</aside>"
+        )
 
     def fill(self, template: str, values: dict[str, str], root: str) -> str:
         def sub(m: re.Match) -> str:
@@ -493,13 +500,13 @@ class Site:
             "explorer_current": ' aria-current="page"'
             if page.doc_id == "data/explorer"
             else "",
-            "menu_hidden": "",
+            "menu_panel": "",
         }
         values |= self.chrome(values, page.root)
         values |= {
             "doc_class": " doc--wide" if page.wide else "",
             "crumbs": f"<span>{page.group}</span><span>{html.escape(page.title)}</span>",
-            "sidebar": self.sidebar(page),
+            "sidebar": self.sidebar(page, page.root),
             "content": page.body,
             "toc": "\n".join(
                 f'<li><a class="d{tag[1]}" href="#{anchor}">{html.escape(text)}</a></li>'
@@ -538,7 +545,7 @@ class Site:
             "desc": "High-performance SASA calculation in Zig, with a CLI and Python bindings.",
             "docs_current": "",
             "explorer_current": "",
-            "menu_hidden": " hidden",
+            "menu_panel": self.menu_panel(root),
         }
         values |= self.chrome(values, root)
         page = (SRC / "index.html").read_text()
@@ -556,7 +563,7 @@ class Site:
             "desc": "Page not found.",
             "docs_current": "",
             "explorer_current": "",
-            "menu_hidden": " hidden",
+            "menu_panel": self.menu_panel(BASE_PATH),
         }
         values |= self.chrome(values, BASE_PATH)
         page = self.fill((SRC / "404.html").read_text(), values, BASE_PATH)
