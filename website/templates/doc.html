@@ -24,6 +24,16 @@
     </ul>
   </aside>
 </div>
+<dialog class="zoom" id="zoom" aria-label="Picture">
+  <button class="zoom__close iconbtn" type="button" data-zoom-close aria-label="Close">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+  </button>
+  <figure>
+    <img data-zoom-img alt="">
+    <!-- Optional: <span class="zoom__size" data-zoom-size hidden>…</span> and <a class="zoom__view" data-zoom-view hidden>…</a> -->
+    <figcaption><span data-zoom-cap></span></figcaption>
+  </figure>
+</dialog>
 {{footer}}
 {{scripts}}
 </body>

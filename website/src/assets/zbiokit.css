@@ -1,4 +1,4 @@
-/* synced from zbiokit-projects@430de2c by brand/site/sync.py; do not edit here */
+/* synced from zbiokit-projects@d63ef8a by brand/site/sync.py; do not edit here */
 /* ZBioKit site shell: the shared look of every ZBioKit tool website.
    Tokens, type, nav, buttons, hero frame, sections, code, footer, docs layout and responsive rules.
    Source of truth: zbiokit-projects/brand/site/zbiokit.css. Do not edit the copy in a tool's
@@ -239,6 +239,11 @@ body:has(> .wrap.doc) .wrap {
   height: 26px;
 }
 
+/* The nav wordmark is the logo without tagline; it reads at 30 px, the icon at 26 px. */
+.nav .brand__logo {
+  height: 30px;
+}
+
 .foot .brand img {
   height: 96px;
 }
@@ -297,15 +302,15 @@ body:has(> .wrap.doc) .wrap {
   color: var(--accent-ink);
 }
 
-/* The viewer is the one thing in the menu to try, not to read: it stands out. */
-.nav__links a.nav__viewer {
+/* A call to action in the nav (try the viewer, the demo): the one link that stands out. */
+.nav__links a.nav__cta {
   padding: 5px 12px;
   border: 1px solid var(--accent);
   color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
-.nav__links a.nav__viewer:hover {
+.nav__links a.nav__cta:hover {
   background: var(--accent);
   color: var(--on-accent);
 }
@@ -510,11 +515,6 @@ body:has(> .wrap.doc) .wrap {
   max-width: 600px;
   height: auto;
   margin: 0 auto;
-}
-
-/* Only the picked structure shows; the classes above set display. */
-.hero [data-hero][hidden] {
-  display: none !important;
 }
 
 /* A readout lets clicks through to the picture; this one is a link. The
@@ -1410,7 +1410,7 @@ code .nw {
     font-size: 11.5px;
   }
 
-  .nav__links a.nav__viewer {
+  .nav__links a.nav__cta {
     padding: 3px 9px;
   }
 
@@ -1485,6 +1485,91 @@ code .nw {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* ---------- Picture zoom ---------- */
+/* A picture in the docs opens larger over the page (zbiokit.js, the #zoom dialog in doc.html). */
+
+.prose img.zoomable {
+  cursor: zoom-in;
+}
+
+.zoom {
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--ink);
+  overflow: hidden;
+  cursor: zoom-out;
+}
+
+.zoom::backdrop {
+  background: rgba(0, 0, 0, 0.8);
+}
+
+.zoom figure {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  max-height: calc(100dvh - 34px);
+}
+
+.zoom img {
+  display: block;
+  min-width: min(560px, calc(100vw - 34px));
+  max-width: calc(100vw - 34px);
+  max-height: calc(100dvh - 90px);
+  object-fit: contain;
+  cursor: default;
+}
+
+/* A picture that has a larger one takes its room from the start. */
+.zoom img.zoom--large {
+  width: min(1440px, calc(100vw - 34px));
+  height: auto;
+}
+
+.zoom figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 18px;
+  cursor: default;
+  padding: 10px 16px 12px 16px;
+  font: 400 12.5px/1.5 var(--mono);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.zoom__size {
+  color: var(--ink-3);
+}
+
+.zoom__view {
+  margin-left: auto;
+  color: var(--accent-ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.zoom__view:hover {
+  text-decoration: underline;
+}
+
+.zoom__close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.zoom__close svg {
+  width: 14px;
+  height: 14px;
 }
 
 /* ---------- Family ---------- */
