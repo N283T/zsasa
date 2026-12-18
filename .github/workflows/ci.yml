@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths-ignore:
-      - '*.md'
+      - '**.md'
       - '.gitignore'
       - 'docs/**'
       - 'plans/**'
@@ -14,7 +14,8 @@ on:
   pull_request:
     branches: [main]
     paths-ignore:
-      - '*.md'
+      - '**.md'
+      - '.gitignore'
       - 'docs/**'
       - 'plans/**'
       - 'benchmarks/**'
