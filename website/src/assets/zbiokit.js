@@ -1,5 +1,6 @@
-// synced from zbiokit-projects@430de2c by brand/site/sync.py; do not edit here
-// ZBioKit site shell: theme toggle, tabs, copy buttons, picture zoom, docs menu and table of contents.
+// synced from zbiokit-projects@d63ef8a by brand/site/sync.py; do not edit here
+// ZBioKit site shell: theme toggle (fires "themechange"), tabs, copy buttons, picture zoom, docs
+// menu and table of contents.
 // Source of truth: zbiokit-projects/brand/site/zbiokit.js. Do not edit the copy in a tool's
 // repository; change it here and run brand/site/sync.py. The tool's own scripts go in site.js.
 (() => {
@@ -13,6 +14,8 @@
     try {
       localStorage.setItem("zbiokit-theme", next);
     } catch {}
+    // Pictures drawn in a canvas listen for this to redraw in the new colours.
+    window.dispatchEvent(new CustomEvent("themechange", { detail: { theme: next } }));
   });
 
   // Tabs.
@@ -51,25 +54,55 @@
     });
   }
 
-  // Docs: a picture opens larger over the page instead of leaving it.
+  // Docs: a picture opens larger over the page instead of leaving it. A picture inside a link to
+  // another picture opens that one; inside a link to anything else it keeps its link. Optional:
+  // data-large on the <img> loads a larger picture once open (and shows [data-zoom-size]), and
+  // data-view gives a link shown as [data-zoom-view].
   const zoom = document.getElementById("zoom");
   if (zoom && zoom.showModal) {
-    const shots = [...document.querySelectorAll(".prose img")].filter((img) => !img.closest("a"));
+    const isPicture = (url) => /\.(png|jpe?g|webp|svg|gif|avif)$/i.test(url.split(/[?#]/)[0]);
+    const shots = [...document.querySelectorAll(".prose img")].filter((img) => {
+      const a = img.closest("a");
+      return !a || isPicture(a.getAttribute("href") || "");
+    });
     const big = zoom.querySelector("[data-zoom-img]");
     const cap = zoom.querySelector("[data-zoom-cap]");
+    const sizeNote = zoom.querySelector("[data-zoom-size]");
+    const view = zoom.querySelector("[data-zoom-view]");
     let at = 0;
     const open = (i) => {
       at = (i + shots.length) % shots.length;
       const img = shots[at];
-      big.src = img.currentSrc || img.src;
+      const a = img.closest("a");
+      const large = img.dataset.large;
+      // The page's own picture at once, the larger one when it has loaded.
+      big.src = a ? a.href : img.currentSrc || img.src;
+      if (large) {
+        const next = new Image();
+        next.onload = () => {
+          if (shots[at] === img) big.src = large;
+        };
+        next.src = large;
+      }
+      big.classList.toggle("zoom--large", Boolean(large));
+      if (sizeNote) sizeNote.hidden = !large;
+      if (view) {
+        view.hidden = !img.dataset.view;
+        if (img.dataset.view) view.href = img.dataset.view;
+      }
       big.alt = img.alt;
       cap.textContent = img.alt;
       if (!zoom.open) zoom.showModal();
     };
     shots.forEach((img, i) => {
       img.classList.add("zoomable");
-      img.addEventListener("click", () => open(i));
+      (img.closest("a") || img).addEventListener("click", (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        open(i);
+      });
     });
+    zoom.querySelector("[data-zoom-close]")?.addEventListener("click", () => zoom.close());
     zoom.addEventListener("click", (e) => {
       if (e.target !== big && !e.target.closest("figcaption")) zoom.close();
     });
