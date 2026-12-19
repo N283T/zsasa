@@ -1771,6 +1771,13 @@
   align-items: flex-start;
 }
 
+/* three cards: one row where there is room for it */
+@media (min-width: 1100px) {
+  .feat {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
 .feat > div > .zb-icon--lg {
   display: block;
   margin: 0 0 16px -3px; /* the drawing sits 2 of 24 units in: line its edge up with the text */

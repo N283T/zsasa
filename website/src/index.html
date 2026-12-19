@@ -13,8 +13,8 @@
         <span class="tag">// SASA engine · Zig · v{{version}}</span>
         <h1><span>Surface area</span><span class="y">at proteome</span><span class="o">scale.</span></h1>
         <p class="hero__lede">
-          zsasa computes solvent accessible surface area for structures, complexes and MD trajectories.
-          <strong>{{fact:human_structures}} human AlphaFold structures in {{fact:human_runtime}}&nbsp;s</strong> on a laptop, in under {{fact:human_rss_ceil}}&nbsp;MiB.
+          Solvent accessible surface area for the
+          <strong>whole human AlphaFold proteome in {{fact:human_runtime}}&nbsp;s</strong>, on a laptop.
         </p>
         <div class="hero__cta">
           <a class="cut" href="{{doc:getting-started}}">Get started <span class="arrow">→</span></a>
@@ -26,7 +26,7 @@
           <div><b>{{fact:ecoli_rss}}<i>MiB</i></b><span class="label"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-memory"/></svg>peak RSS</span></div>
         </div>
         <p class="hud__note">
-          <i>E.&nbsp;coli</i> AlphaFold proteome, {{fact:ecoli_structures}} structures. zsasa 0.15.0, bitmask filter mode (f32), 10 threads, Apple M4.
+          Human: {{fact:human_structures}} structures. Numbers above: <i>E.&nbsp;coli</i>, {{fact:ecoli_structures}}. zsasa 0.15.0, bitmask filter mode (f32), 10 threads, Apple M4.
           <a href="{{doc:benchmarks/index}}">Methods</a>
         </p>
       </div>
@@ -50,11 +50,8 @@
     <div class="wrap sec__grid">
       <header class="sec__head">
         <span class="tag">// 01 · Interfaces</span>
-        <h2>One engine, from the shell or from Python.</h2>
-        <p>
-          The same Zig core backs a standalone CLI and NumPy-based Python bindings.
-          Wheels ship for Linux, macOS and Windows.
-        </p>
+        <h2>From the shell or from Python.</h2>
+        <p>On Linux, macOS and Windows.</p>
         <a class="more" href="{{doc:cli/commands}}">CLI reference →</a><br>
         <a class="more" href="{{doc:python-api/index}}" style="margin-top:8px">Python API →</a>
       </header>
@@ -147,13 +144,8 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
     <div class="wrap sec__grid">
       <header class="sec__head">
         <span class="tag">// 02 · Method</span>
-        <h2>What gets measured.</h2>
-        <p>
-          Inflate every atom by the radius of a water-sized probe, 1.4&nbsp;Å. The part of each inflated
-          sphere that no neighbour covers is where solvent can reach. Shrake–Rupley estimates that area
-          by testing points on each sphere.
-        </p>
-        <p>The figure runs the same test live, on one plane through ubiquitin. Drag the ruler to move the plane.</p>
+        <h2>Roll a water over the protein.</h2>
+        <p>Wherever it can touch is accessible surface. Drag the ruler to see it on any slice through ubiquitin.</p>
         <a class="more" href="{{doc:guide/algorithms}}">Algorithms →</a>
       </header>
       <figure style="margin:0">
@@ -187,10 +179,7 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
       <header class="sec__head">
         <span class="tag">// 03 · Throughput</span>
         <h2>Faster, in a fraction of the memory.</h2>
-        <p>
-          Whole AlphaFold proteomes, timed end to end: parsing, SASA and output. The standard f64 and f32 modes match FreeSASA under matched settings;
-          the bitmask filter mode returns the same areas about four times faster, and the table mode trades about 0.7% of the area for a little more speed.
-        </p>
+        <p>Matched settings, matching areas, a fraction of the wait.</p>
         <a class="more" href="{{doc:benchmarks/batch}}">Batch benchmarks →</a>
       </header>
       <div>
@@ -203,11 +192,8 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
     <div class="wrap sec__grid">
       <header class="sec__head">
         <span class="tag">// 04 · Bitmask filter</span>
-        <h2>Fast and accurate, at once.</h2>
-        <p>
-          The bitmask filter mode looks up which test points each neighbor buries in a precomputed table, and runs the distance test only on the few points the table cannot decide.
-          The areas are those of standard Shrake–Rupley; the time is close to the table mode.
-        </p>
+        <h2>Speed that keeps the answer.</h2>
+        <p>The filter mode skips the tests it can already answer, and returns the standard areas.</p>
         <a class="more" href="{{doc:how-it-works}}">How the three modes work →</a>
       </header>
       <div>
@@ -224,46 +210,27 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
     <div class="wrap sec__grid">
       <header class="sec__head">
         <span class="tag">// 05 · Capabilities</span>
-        <h2>Built for whole datasets.</h2>
-        <p>The same engine handles one structure, a proteome directory, or an MD trajectory.</p>
+        <h2>Start with one file. End with a proteome.</h2>
         <a class="more" href="{{doc:guide/choosing-tool}}">Guides →</a>
       </header>
       <div class="feat">
         <div>
-          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-surface-fill"/></svg>
-          <span class="tag">Algorithms</span>
-          <h3>Shrake–&#8288;Rupley and Lee–&#8288;Richards</h3>
-          <p>Shrake–Rupley is fast and recommended; Lee–Richards is the precise alternative. Both run in f64 or f32.</p>
-        </div>
-        <div>
-          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-file-fill"/></svg>
-          <span class="tag">Formats</span>
-          <h3>mmCIF, PDB, JSON, XTC, DCD</h3>
-          <p>Structure files in, JSON or CSV out. Trajectories with automatic unit conversion.</p>
-        </div>
-        <div>
           <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-atom-fill"/></svg>
           <span class="tag">Radii</span>
-          <h3>CCD-aware classification</h3>
-          <p>Hybridization-based radii for any chemical component, plus ProtOr, NACCESS, OONS and custom TOML tables.</p>
+          <h3>Ligands included</h3>
+          <p>Radii for any chemical component, without a table to write.</p>
         </div>
         <div>
           <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-chart-fill"/></svg>
           <span class="tag">Analysis</span>
-          <h3>Per-residue, RSA, polarity</h3>
-          <p>Residue aggregation, relative accessibility and polar / nonpolar partitioning without extra tooling.</p>
+          <h3>The numbers you need next</h3>
+          <p>Per residue, relative, polar and nonpolar, without another script.</p>
         </div>
         <div>
           <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-trajectory-fill"/></svg>
           <span class="tag">Scale</span>
-          <h3>Batch and trajectory native</h3>
-          <p>Directory batch processing and streaming MD analysis are subcommands, not shell loops.</p>
-        </div>
-        <div>
-          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-package-fill"/></svg>
-          <span class="tag">Platforms</span>
-          <h3>Linux, macOS, Windows</h3>
-          <p>A CLI binary, a Python package on PyPI, and a Zig library with interactive autodoc.</p>
+          <h3>A folder is one command</h3>
+          <p>So is an MD trajectory. No shell loops.</p>
         </div>
       </div>
     </div>
@@ -274,7 +241,7 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
       <header class="sec__head">
         <span class="tag">// 06 · Python ecosystem</span>
         <h2>Works with the parser you already use.</h2>
-        <p>The integration modules share a consistent interface across libraries.</p>
+        <p>Hand over the structure you already have open.</p>
         <a class="more" href="{{doc:integrations/index}}">Integrations overview →</a>
       </header>
       <ul class="integ">
@@ -291,8 +258,8 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
     <div class="wrap sec__grid">
       <header class="sec__head">
         <span class="tag">// 07 · Citation</span>
-        <h2>Cite zsasa.</h2>
-        <p>If zsasa is part of your research, please cite the bioRxiv preprint.</p>
+        <h2>Used it in a paper?</h2>
+        <p>Please cite the preprint.</p>
         <a class="more ext" href="https://doi.org/10.64898/2026.06.29.733683">Read the preprint</a>
       </header>
       <div class="cite">
@@ -318,7 +285,7 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
       <header class="sec__head">
         <span class="tag">// 08 · Feedback</span>
         <h2>Something off? Say so.</h2>
-        <p>Bugs and requests are tracked as GitHub issues, and the forms ask for what it takes to reproduce a problem. Questions go to Discussions.</p>
+        <p>The file and the command are usually enough to see it again.</p>
         <a class="more ext" href="https://github.com/N283T/zsasa/issues">Open issues</a>
       </header>
       <ul class="integ">
