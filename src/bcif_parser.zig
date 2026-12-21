@@ -103,6 +103,9 @@ const MsgReader = struct {
     /// `depth` is the number of arrays and maps that enclose this array.
     fn readArray(self: *MsgReader, len: usize, depth: usize) MsgError!MsgValue {
         if (depth >= max_msgpack_depth) return ParseError.InvalidMessagePack;
+        // Every MessagePack element occupies at least 1 byte; reject declared
+        // lengths larger than the remaining input before allocating.
+        if (len > self.data.len -| self.pos) return ParseError.UnexpectedEof;
         const items = try self.allocator.alloc(MsgValue, len);
         var initialized: usize = 0;
         errdefer {
@@ -120,6 +123,9 @@ const MsgReader = struct {
     /// `depth` is the number of arrays and maps that enclose this map.
     fn readMap(self: *MsgReader, len: usize, depth: usize) MsgError!MsgValue {
         if (depth >= max_msgpack_depth) return ParseError.InvalidMessagePack;
+        // Every MessagePack key/value pair occupies at least 2 bytes; reject
+        // declared lengths larger than the remaining input before allocating.
+        if (len > (self.data.len -| self.pos) / 2) return ParseError.UnexpectedEof;
         const pairs = try self.allocator.alloc(MsgPair, len);
         var initialized: usize = 0;
         errdefer {
@@ -4122,4 +4128,14 @@ test "parse BinaryCIF bounds RunLength stages that feed another encoding" {
             .{ .byte_array = .{ .type_code = 3 } },
         },
     } });
+}
+
+test "MsgReader rejects array and map lengths larger than remaining input before allocation" {
+    const huge_array = [_]u8{ 0xdd, 0xff, 0xff, 0xff, 0xff };
+    var array_reader = MsgReader.init(std.testing.allocator, &huge_array);
+    try std.testing.expectError(ParseError.UnexpectedEof, array_reader.readValue());
+
+    const huge_map = [_]u8{ 0xdf, 0xff, 0xff, 0xff, 0xff };
+    var map_reader = MsgReader.init(std.testing.allocator, &huge_map);
+    try std.testing.expectError(ParseError.UnexpectedEof, map_reader.readValue());
 }
