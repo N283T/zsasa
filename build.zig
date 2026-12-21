@@ -12,14 +12,13 @@ pub fn build(b: *std.Build) void {
         .target = target,
     });
 
-    // Only ztraj's file I/O is needed. `io_only` exposes just the `ztraj-io`
-    // module, so ztraj's own (lazy) zsasa dependency is never fetched.
-    const ztraj_dep = b.dependency("ztraj", .{
+    // Standalone trajectory I/O from zbiokit-commons (breaks the former
+    // zsasa <-> ztraj repository cycle).
+    const commons_dep = b.dependency("zbiokit_commons", .{
         .target = target,
         .optimize = optimize,
-        .io_only = true,
     });
-    const ztraj_mod = ztraj_dep.module("ztraj-io");
+    const traj_mod = commons_dep.module("traj");
 
     // CLI executable
     const options = b.addOptions();
@@ -34,7 +33,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "zsasa", .module = mod },
             .{ .name = "build_options", .module = options_mod },
-            .{ .name = "ztraj", .module = ztraj_mod },
+            .{ .name = "zbiokit_traj", .module = traj_mod },
         },
     });
 
@@ -55,7 +54,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
-            .{ .name = "ztraj", .module = ztraj_mod },
+            .{ .name = "zbiokit_traj", .module = traj_mod },
         },
     });
 

@@ -6,7 +6,7 @@
 //   - Batch parallel (N threads): reads batches of frames, distributes across threads
 //
 const std = @import("std");
-const ztraj = @import("ztraj");
+const ztraj = @import("zbiokit_traj");
 const xtc = ztraj.io.xtc;
 const dcd = ztraj.io.dcd;
 const trr = ztraj.io.trr;
