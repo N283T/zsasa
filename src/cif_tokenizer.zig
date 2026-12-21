@@ -13,6 +13,18 @@
 //! Reference: https://www.iucr.org/resources/cif/spec/version1.1/cifsyntax
 
 const std = @import("std");
+const builtin = @import("builtin");
+
+inline fn boolVecToU64(v: @Vector(64, bool)) u64 {
+    if (builtin.zig_backend == .stage2_llvm) {
+        return @bitCast(@as(@Vector(64, u1), @intFromBool(v)));
+    }
+    var mask: u64 = 0;
+    inline for (0..64) |i| {
+        if (v[i]) mask |= @as(u64, 1) << i;
+    }
+    return mask;
+}
 
 /// Token types for CIF parsing
 pub const Token = union(enum) {
@@ -104,7 +116,9 @@ pub const Tokenizer = struct {
         }
 
         if (c == 'l' or c == 'L') {
-            if (self.matchKeyword("loop_")) {
+            if (self.matchKeyword("loop_") and
+                (self.pos + 5 == self.source.len or isWhitespace(self.source[self.pos + 5])))
+            {
                 self.pos += 5;
                 self.col += 5;
                 return .loop;
@@ -181,8 +195,8 @@ pub const Tokenizer = struct {
             const block: Block = source[base..][0..block_len].*;
             const is_newline = block == @as(Block, @splat('\n'));
             const is_other_blank = (block == @as(Block, @splat(' '))) | (block == @as(Block, @splat('\t'))) | (block == @as(Block, @splat('\r')));
-            const newlines: u64 = @bitCast(is_newline);
-            const blank: u64 = @bitCast(is_newline | is_other_blank);
+            const newlines: u64 = boolVecToU64(is_newline);
+            const blank: u64 = boolVecToU64(is_newline | is_other_blank);
 
             // Bytes of the block consumed so far
             var used: usize = 0;
@@ -266,8 +280,8 @@ pub const Tokenizer = struct {
             const block: Block = source[base..][0..block_len].*;
             const is_newline = block == @as(Block, @splat('\n'));
             const is_other_blank = (block == @as(Block, @splat(' '))) | (block == @as(Block, @splat('\t'))) | (block == @as(Block, @splat('\r')));
-            const newlines: u64 = @bitCast(is_newline);
-            const blank: u64 = @bitCast(is_newline | is_other_blank);
+            const newlines: u64 = boolVecToU64(is_newline);
+            const blank: u64 = boolVecToU64(is_newline | is_other_blank);
 
             // A value starts at a byte that follows whitespace, and at the
             // first byte of the block when the tokenizer is between tokens
@@ -281,11 +295,11 @@ pub const Tokenizer = struct {
             const is_keyword_letter = (lower == @as(Block, @splat('d'))) | (lower == @as(Block, @splat('l'))) | (lower == @as(Block, @splat('s')));
             const is_underscore = block == @as(Block, @splat('_'));
             const is_other_start = (block == @as(Block, @splat('#'))) | (block == @as(Block, @splat('\''))) | (block == @as(Block, @splat('"'))) | is_underscore;
-            const underscores: u64 = @bitCast(is_underscore);
-            const keyword_letters: u64 = @bitCast(is_keyword_letter);
-            const semicolons: u64 = @bitCast(block == @as(Block, @splat(';')));
+            const underscores: u64 = boolVecToU64(is_underscore);
+            const keyword_letters: u64 = boolVecToU64(is_keyword_letter);
+            const semicolons: u64 = boolVecToU64(block == @as(Block, @splat(';')));
             const after_newline = base == 0 or source[base - 1] == '\n';
-            const unclear = @as(u64, @bitCast(is_other_start)) |
+            const unclear = boolVecToU64(is_other_start) |
                 (keyword_letters & ((underscores >> 4) | (@as(u64, 0xF) << 60))) |
                 (semicolons & ((newlines << 1) | @intFromBool(after_newline)));
             const stops = starts & unclear;
@@ -588,6 +602,14 @@ test "tokenize data block" {
 
 test "tokenize loop" {
     var tok = Tokenizer.init("loop_");
+    try std.testing.expectEqual(Token.loop, tok.next());
+    try std.testing.expectEqual(Token.eof, std.meta.activeTag(tok.next()));
+}
+
+test "loop_ prefix followed by non-whitespace is an unquoted value" {
+    var tok = Tokenizer.init("loop_1 loop_foo loop_");
+    try std.testing.expectEqualStrings("loop_1", tok.next().value);
+    try std.testing.expectEqualStrings("loop_foo", tok.next().value);
     try std.testing.expectEqual(Token.loop, tok.next());
     try std.testing.expectEqual(Token.eof, std.meta.activeTag(tok.next()));
 }
