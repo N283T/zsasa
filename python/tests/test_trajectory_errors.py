@@ -101,8 +101,11 @@ class TestOpenErrors:
 
 class TestReadErrors:
     def test_truncated_xtc_frame_is_runtime_error(self, tmp_path: Path) -> None:
+        # 1l2y.xtc has 304 atoms (~1 KB per frame); the reader rejects files
+        # smaller than natoms bytes at open() to guard against corrupt headers,
+        # so cut mid-frame (> 304 bytes) to exercise a read-time truncation.
         truncated = tmp_path / "truncated.xtc"
-        truncated.write_bytes(XTC_FILE.read_bytes()[:200])
+        truncated.write_bytes(XTC_FILE.read_bytes()[:600])
 
         with (
             xtc.XtcReader(truncated) as reader,

@@ -32,9 +32,9 @@
     // Once all dependencies are fetched, `zig build` no longer requires
     // internet connectivity.
     .dependencies = .{
-        .ztraj = .{
-            .url = "git+https://github.com/N283T/ztraj.git?ref=v0.10.0#1ed736818aa4d60146241b6c5b4c4f404dc40f79",
-            .hash = "ztraj-0.10.0-gW3cDOmeDwCy10abtoyjL4gCIfsgUioxBupNgcxt0GTK",
+        .zbiokit_commons = .{
+            .url = "git+https://github.com/N283T/zbiokit-commons.git?ref=v0.2.1#97beaae307af3d1dc1b18726b6126d8e0ab9b735",
+            .hash = "zbiokit_commons-0.2.1-lQwT3sfRBwCDIBSD7Iy15mL3ouvLNE1BlYNLImzQmo6j",
         },
     },
     .paths = .{
