@@ -70,6 +70,6 @@ A pushed `vX.Y.Z` tag publishes to PyPI, GitHub Releases, GHCR, Homebrew and Sco
    git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z
    ```
 
-6. conda-forge builds from the tag's source archive (feedstock bot opens the version PR; changes go through a fork plus re-render). If the release changed the Zig dependencies in `build.zig.zon` (`ztraj` and its deps), also update the recipe's extra sources.
+6. conda-forge builds from the tag's source archive (feedstock bot opens the version PR; changes go through a fork plus re-render). If the release changed the Zig dependencies in `build.zig.zon` (`zbiokit_commons` and its deps), also update the recipe's extra sources.
 
 A failed publish run can be repeated for one part with `workflow_dispatch` (`target=pypi` and the job to repeat); `target=testpypi` uploads to TestPyPI only. The `pypi` environment accepts only `v*` tags, so start such a run from the tag (`gh workflow run publish.yml --ref vX.Y.Z -f release_tag=vX.Y.Z -f target=pypi -f jobs=pypi`). It has no required reviewers: a tag push uploads to PyPI without a further approval step, so the user's go-ahead for the tag is the only gate.
