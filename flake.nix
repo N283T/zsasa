@@ -45,8 +45,8 @@
               nativeBuildInputs = [ zig ];
               outputHashAlgo = "sha256";
               outputHashMode = "recursive";
-              # zig-deps-fingerprint: 2261744903abd2a650bae7e1a472ef2e32bbcc89a77b34127b3367731b793592
-              outputHash = "sha256-Vh84wAkBMZordfRFgZffWK5DzBiPMGqtV7Xnv8qDuDw=";
+              # zig-deps-fingerprint: 90e61e29e0a4d435e9abc7fa53cda3669414e2ba9d3cc196b54a193d19fa6ed5
+              outputHash = "sha256-c5ofnYWz4Kh6NXkpAICcFtRPdLk8s/7kmYlT7U9eIak=";
             }
             ''
               export ZIG_GLOBAL_CACHE_DIR=$(mktemp -d)
