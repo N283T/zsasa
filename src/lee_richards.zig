@@ -70,6 +70,62 @@ const Arc = struct {
     end: f64, // End angle (radians)
 };
 
+/// Build a u64 mask with bits `[lo, hi)` set (`0 <= lo <= hi <= 64`).
+inline fn sectorBitRange(lo: usize, hi: usize) u64 {
+    if (lo >= hi) return 0;
+    const len = hi - lo;
+    const ones: u64 = if (len >= 64) std.math.maxInt(u64) else (@as(u64, 1) << @intCast(len)) - 1;
+    return ones << @intCast(lo);
+}
+
+/// Insert arc segment `[start, end] ⊆ [0, 2π]` with dual 64-sector coverage
+/// tracking and redundant-arc pruning (proven in
+/// `proofs/LeeRichardsSectorSoundness.lean`).
+///
+/// Returns `true` when `covered_mask` becomes `~0u64` (entire circle is
+/// strictly covered, theorem `inner_sector_cover_sound`), allowing the caller
+/// to abort remaining neighbors and skip sorting/merging.
+inline fn addArcSegmentWithSectors(
+    comptime T: type,
+    comptime ArcT: type,
+    start: T,
+    end: T,
+    two_pi: T,
+    covered_mask: *u64,
+    arc_buffer: []ArcT,
+    n_arcs: *usize,
+) bool {
+    const inv_w: T = 32.0 / std.math.pi;
+    const eps_sec: T = if (T == f64) 1e-12 else 1e-5;
+
+    const lo_f = start * inv_w;
+    const hi_f = end * inv_w;
+
+    // Outer mask: conservatively rounded outward so every angle in [start, end]
+    // maps to a set bit.
+    const o_lo: usize = if (start <= 0.0) 0 else @intFromFloat(@min(@as(T, 63.0), @max(@as(T, 0.0), @floor(lo_f - eps_sec))));
+    const o_hi: usize = if (end >= two_pi) 64 else @intFromFloat(@min(@as(T, 64.0), @max(@as(T, 0.0), @ceil(hi_f + eps_sec))));
+    const outer_mask = sectorBitRange(o_lo, o_hi);
+
+    // Theorem `outer_sector_skip_sound`: if every touched sector is already
+    // strictly covered, this arc adds zero covered measure.
+    if ((outer_mask & ~covered_mask.*) == 0) return false;
+
+    // Inner mask: conservatively rounded inward (exact at circle boundaries 0
+    // and 2π) so every set sector is completely contained in [start, end].
+    const i_lo: usize = if (start <= 0.0) 0 else @intFromFloat(@min(@as(T, 64.0), @max(@as(T, 0.0), @ceil(lo_f + eps_sec))));
+    const i_hi: usize = if (end >= two_pi) 64 else @intFromFloat(@min(@as(T, 64.0), @max(@as(T, 0.0), @floor(hi_f - eps_sec))));
+    const inner_mask = sectorBitRange(i_lo, i_hi);
+
+    covered_mask.* |= inner_mask;
+    // Theorem `inner_sector_cover_sound`: all 64 sectors are covered.
+    if (covered_mask.* == std.math.maxInt(u64)) return true;
+
+    arc_buffer[n_arcs.*] = ArcT{ .start = start, .end = end };
+    n_arcs.* += 1;
+    return false;
+}
+
 /// Calculate SASA using Lee-Richards algorithm
 pub fn calculateSasa(
     allocator: Allocator,
@@ -206,6 +262,7 @@ fn atomArea(
 
         // Find buried arcs from neighbors
         var n_arcs: usize = 0;
+        var covered_mask: u64 = 0;
         var is_buried = false;
 
         // Process neighbors in batches of 8 using SIMD
@@ -316,13 +373,17 @@ fn atomArea(
                 if (n_arcs + 2 > arc_buffer.len) break;
 
                 if (sup < inf) {
-                    arc_buffer[n_arcs] = Arc{ .start = 0, .end = sup };
-                    n_arcs += 1;
-                    arc_buffer[n_arcs] = Arc{ .start = inf, .end = TWOPI };
-                    n_arcs += 1;
+                    if (addArcSegmentWithSectors(f64, Arc, 0, sup, TWOPI, &covered_mask, arc_buffer, &n_arcs) or
+                        addArcSegmentWithSectors(f64, Arc, inf, TWOPI, TWOPI, &covered_mask, arc_buffer, &n_arcs))
+                    {
+                        is_buried = true;
+                        break;
+                    }
                 } else {
-                    arc_buffer[n_arcs] = Arc{ .start = inf, .end = sup };
-                    n_arcs += 1;
+                    if (addArcSegmentWithSectors(f64, Arc, inf, sup, TWOPI, &covered_mask, arc_buffer, &n_arcs)) {
+                        is_buried = true;
+                        break;
+                    }
                 }
             }
         }
@@ -418,13 +479,17 @@ fn atomArea(
                 if (n_arcs + 2 > arc_buffer.len) break;
 
                 if (sup < inf) {
-                    arc_buffer[n_arcs] = Arc{ .start = 0, .end = sup };
-                    n_arcs += 1;
-                    arc_buffer[n_arcs] = Arc{ .start = inf, .end = TWOPI };
-                    n_arcs += 1;
+                    if (addArcSegmentWithSectors(f64, Arc, 0, sup, TWOPI, &covered_mask, arc_buffer, &n_arcs) or
+                        addArcSegmentWithSectors(f64, Arc, inf, TWOPI, TWOPI, &covered_mask, arc_buffer, &n_arcs))
+                    {
+                        is_buried = true;
+                        break;
+                    }
                 } else {
-                    arc_buffer[n_arcs] = Arc{ .start = inf, .end = sup };
-                    n_arcs += 1;
+                    if (addArcSegmentWithSectors(f64, Arc, inf, sup, TWOPI, &covered_mask, arc_buffer, &n_arcs)) {
+                        is_buried = true;
+                        break;
+                    }
                 }
             }
         }
@@ -485,13 +550,17 @@ fn atomArea(
             if (n_arcs + 2 > arc_buffer.len) break;
 
             if (sup < inf) {
-                arc_buffer[n_arcs] = Arc{ .start = 0, .end = sup };
-                n_arcs += 1;
-                arc_buffer[n_arcs] = Arc{ .start = inf, .end = TWOPI };
-                n_arcs += 1;
+                if (addArcSegmentWithSectors(f64, Arc, 0, sup, TWOPI, &covered_mask, arc_buffer, &n_arcs) or
+                    addArcSegmentWithSectors(f64, Arc, inf, TWOPI, TWOPI, &covered_mask, arc_buffer, &n_arcs))
+                {
+                    is_buried = true;
+                    break;
+                }
             } else {
-                arc_buffer[n_arcs] = Arc{ .start = inf, .end = sup };
-                n_arcs += 1;
+                if (addArcSegmentWithSectors(f64, Arc, inf, sup, TWOPI, &covered_mask, arc_buffer, &n_arcs)) {
+                    is_buried = true;
+                    break;
+                }
             }
         }
 
@@ -888,6 +957,7 @@ pub fn LeeRichardsGen(comptime T: type) type {
 
                 // Find buried arcs from neighbors
                 var n_arcs: usize = 0;
+                var covered_mask: u64 = 0;
                 var is_buried = false;
 
                 // Process neighbors in batches of 8 using SIMD
@@ -999,13 +1069,17 @@ pub fn LeeRichardsGen(comptime T: type) type {
                         if (n_arcs + 2 > arc_buffer.len) break;
 
                         if (sup < inf) {
-                            arc_buffer[n_arcs] = Self.Arc{ .start = 0, .end = sup };
-                            n_arcs += 1;
-                            arc_buffer[n_arcs] = Self.Arc{ .start = inf, .end = Self.TWOPI_T };
-                            n_arcs += 1;
+                            if (addArcSegmentWithSectors(T, Self.Arc, 0, sup, Self.TWOPI_T, &covered_mask, arc_buffer, &n_arcs) or
+                                addArcSegmentWithSectors(T, Self.Arc, inf, Self.TWOPI_T, Self.TWOPI_T, &covered_mask, arc_buffer, &n_arcs))
+                            {
+                                is_buried = true;
+                                break;
+                            }
                         } else {
-                            arc_buffer[n_arcs] = Self.Arc{ .start = inf, .end = sup };
-                            n_arcs += 1;
+                            if (addArcSegmentWithSectors(T, Self.Arc, inf, sup, Self.TWOPI_T, &covered_mask, arc_buffer, &n_arcs)) {
+                                is_buried = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -1091,13 +1165,17 @@ pub fn LeeRichardsGen(comptime T: type) type {
                         if (n_arcs + 2 > arc_buffer.len) break;
 
                         if (sup < inf) {
-                            arc_buffer[n_arcs] = Self.Arc{ .start = 0, .end = sup };
-                            n_arcs += 1;
-                            arc_buffer[n_arcs] = Self.Arc{ .start = inf, .end = Self.TWOPI_T };
-                            n_arcs += 1;
+                            if (addArcSegmentWithSectors(T, Self.Arc, 0, sup, Self.TWOPI_T, &covered_mask, arc_buffer, &n_arcs) or
+                                addArcSegmentWithSectors(T, Self.Arc, inf, Self.TWOPI_T, Self.TWOPI_T, &covered_mask, arc_buffer, &n_arcs))
+                            {
+                                is_buried = true;
+                                break;
+                            }
                         } else {
-                            arc_buffer[n_arcs] = Self.Arc{ .start = inf, .end = sup };
-                            n_arcs += 1;
+                            if (addArcSegmentWithSectors(T, Self.Arc, inf, sup, Self.TWOPI_T, &covered_mask, arc_buffer, &n_arcs)) {
+                                is_buried = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -1159,13 +1237,17 @@ pub fn LeeRichardsGen(comptime T: type) type {
                     if (n_arcs + 2 > arc_buffer.len) break;
 
                     if (sup < inf) {
-                        arc_buffer[n_arcs] = Self.Arc{ .start = 0, .end = sup };
-                        n_arcs += 1;
-                        arc_buffer[n_arcs] = Self.Arc{ .start = inf, .end = Self.TWOPI_T };
-                        n_arcs += 1;
+                        if (addArcSegmentWithSectors(T, Self.Arc, 0, sup, Self.TWOPI_T, &covered_mask, arc_buffer, &n_arcs) or
+                            addArcSegmentWithSectors(T, Self.Arc, inf, Self.TWOPI_T, Self.TWOPI_T, &covered_mask, arc_buffer, &n_arcs))
+                        {
+                            is_buried = true;
+                            break;
+                        }
                     } else {
-                        arc_buffer[n_arcs] = Self.Arc{ .start = inf, .end = sup };
-                        n_arcs += 1;
+                        if (addArcSegmentWithSectors(T, Self.Arc, inf, sup, Self.TWOPI_T, &covered_mask, arc_buffer, &n_arcs)) {
+                            is_buried = true;
+                            break;
+                        }
                     }
                 }
 
@@ -2889,4 +2971,96 @@ test "Lee-Richards Atoms entry points return an empty result for no atoms and re
 
     const nan = [_]types.Vec3f32{.{ .x = std.math.nan(f32), .y = 0, .z = 0 }};
     try std.testing.expectError(error.InvalidInput, Lr.calculateSasaParallelAtoms(allocator, .{ .positions = &nan, .radii = &[_]f32{1.5} }, .{}, 2));
+}
+
+test "Lee-Richards dual 64-sector coverage matches naive exposedArcLength" {
+    inline for (.{ f64, f32 }) |T| {
+        const ArcT = if (T == f64) Arc else LeeRichardsGen(T).Arc;
+        const two_pi: T = 2.0 * std.math.pi;
+        var prng = std.Random.DefaultPrng.init(0x5EED_64);
+        const random = prng.random();
+
+        for (0..500) |_| {
+            const count = random.intRangeAtMost(usize, 0, 48);
+            var raw: [96]ArcT = undefined;
+            var pruned: [96]ArcT = undefined;
+            var n_raw: usize = 0;
+            var n_pruned: usize = 0;
+            var covered_mask: u64 = 0;
+            var early_buried = false;
+
+            for (0..count) |_| {
+                const a = random.float(T) * two_pi;
+                const width = random.float(T) * @as(T, std.math.pi);
+                if (width <= 0.0) continue;
+                const b = a + width;
+                if (b <= two_pi) {
+                    raw[n_raw] = .{ .start = a, .end = b };
+                    n_raw += 1;
+                    if (!early_buried) {
+                        early_buried = addArcSegmentWithSectors(T, ArcT, a, b, two_pi, &covered_mask, &pruned, &n_pruned);
+                    }
+                } else {
+                    const sup = b - two_pi;
+                    raw[n_raw] = .{ .start = 0.0, .end = sup };
+                    n_raw += 1;
+                    raw[n_raw] = .{ .start = a, .end = two_pi };
+                    n_raw += 1;
+                    if (!early_buried) {
+                        early_buried = addArcSegmentWithSectors(T, ArcT, 0.0, sup, two_pi, &covered_mask, &pruned, &n_pruned) or
+                            addArcSegmentWithSectors(T, ArcT, a, two_pi, two_pi, &covered_mask, &pruned, &n_pruned);
+                    }
+                }
+            }
+
+            const expected: T = if (T == f64)
+                exposedArcLength(raw[0..n_raw])
+            else
+                LeeRichardsGen(T).exposedArcLength(raw[0..n_raw]);
+            const actual: T = if (early_buried)
+                0.0
+            else if (T == f64)
+                exposedArcLength(pruned[0..n_pruned])
+            else
+                LeeRichardsGen(T).exposedArcLength(pruned[0..n_pruned]);
+            const tol: T = if (T == f64) 1e-12 else 1e-5;
+            try std.testing.expectApproxEqAbs(expected, actual, tol);
+        }
+
+        // Conservative inner mask: two arcs touching exactly at π leave the
+        // boundary sectors unmarked; overlapping across π sets all 64 sectors.
+        var buf: [4]ArcT = undefined;
+        var n: usize = 0;
+        var mask: u64 = 0;
+        try std.testing.expect(!addArcSegmentWithSectors(T, ArcT, 0.0, std.math.pi, two_pi, &mask, &buf, &n));
+        try std.testing.expectEqual(@as(usize, 1), n);
+        try std.testing.expect(!addArcSegmentWithSectors(T, ArcT, std.math.pi, two_pi, two_pi, &mask, &buf, &n));
+        try std.testing.expectEqual(@as(usize, 2), n);
+        try std.testing.expect(mask != std.math.maxInt(u64));
+
+        var buf_ov: [4]ArcT = undefined;
+        var n_ov: usize = 0;
+        var mask_ov: u64 = 0;
+        try std.testing.expect(!addArcSegmentWithSectors(T, ArcT, 0.0, std.math.pi + 0.15, two_pi, &mask_ov, &buf_ov, &n_ov));
+        try std.testing.expectEqual(@as(usize, 1), n_ov);
+        try std.testing.expect(addArcSegmentWithSectors(T, ArcT, std.math.pi - 0.15, two_pi, two_pi, &mask_ov, &buf_ov, &n_ov));
+        try std.testing.expectEqual(std.math.maxInt(u64), mask_ov);
+
+        // Redundant sub-arc inside covered sectors is skipped without growing n.
+        var buf2: [4]ArcT = undefined;
+        var n2: usize = 0;
+        var mask2: u64 = 0;
+        try std.testing.expect(!addArcSegmentWithSectors(T, ArcT, 0.0, std.math.pi, two_pi, &mask2, &buf2, &n2));
+        try std.testing.expectEqual(@as(usize, 1), n2);
+        try std.testing.expect(!addArcSegmentWithSectors(T, ArcT, 0.5, 2.0, two_pi, &mask2, &buf2, &n2));
+        try std.testing.expectEqual(@as(usize, 1), n2);
+    }
+}
+
+test "Lee-Richards sectorBitRange handles full and empty ranges" {
+    try std.testing.expectEqual(@as(u64, 0), sectorBitRange(0, 0));
+    try std.testing.expectEqual(@as(u64, 0), sectorBitRange(10, 5));
+    try std.testing.expectEqual(std.math.maxInt(u64), sectorBitRange(0, 64));
+    try std.testing.expectEqual(@as(u64, 0b1110), sectorBitRange(1, 4));
+    try std.testing.expectEqual(@as(u64, 1) << 63, sectorBitRange(63, 64));
 }
