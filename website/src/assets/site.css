@@ -4,66 +4,50 @@
 
 /* ---------- Hero ---------- */
 
-/* Readouts under the headline, and the rotating surface picture beside it. */
+/* Three measured numbers under the headline, and the rotating surface beside it. */
 .hud {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 28px;
-  margin-top: 44px;
+  gap: 16px 36px;
+  margin: 40px 0 0;
 }
 
-.hud div {
-  min-width: 118px;
-  padding: 12px 0 0;
-  border-top: 1px solid var(--accent);
+.hud > div {
+  display: flex;
+  flex-direction: column;
 }
 
-.hud b {
-  display: block;
-  font: 700 2rem/1 var(--display);
+.hud dd {
+  margin: 0;
+  font: 600 1.75rem/1.15 var(--display);
+  letter-spacing: -0.01em;
 }
 
-.hud b i {
-  font-style: normal;
-  font-size: 0.6em;
-  margin-left: 0.14em;
-  color: var(--accent-ink);
-}
-
-.hud span {
-  display: block;
-  margin-top: 8px;
+.hud dt {
+  margin-top: 2px;
+  font-size: var(--t-sm);
+  color: var(--ink-2);
 }
 
 .hud__note {
-  margin: 14px 0 0;
-  font-size: 12.5px;
+  margin: 18px 0 0;
+  font-size: var(--t-xs);
   color: var(--ink-3);
+  max-width: 44em;
 }
 
 .surface {
-  position: relative;
+  display: flex;
+  flex-direction: column;
   align-self: stretch;
-  min-height: 440px;
-}
-
-.surface::before {
-  content: "";
-  position: absolute;
-  inset: 8% 4%;
-  pointer-events: none;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 16%, transparent), transparent);
-}
-
-:root[data-theme="light"] .surface::before {
-  display: none;
+  margin: 0;
 }
 
 .surface canvas {
-  position: absolute;
-  inset: 0;
+  flex: 1;
   width: 100%;
-  height: 100%;
+  height: 0;
+  min-height: 440px;
   cursor: grab;
   touch-action: pan-y;
 }
@@ -73,21 +57,6 @@
 }
 
 /* ---------- Sections ---------- */
-
-/* The link under the explainer cards, styled as the section heads' "more" link. */
-.xcards-more {
-  display: inline-block;
-  margin-top: 18px;
-  font: 600 13px var(--display);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--accent-ink);
-  text-decoration: none;
-}
-
-.xcards-more:hover {
-  text-decoration: underline;
-}
 
 /* Slice viewer */
 
@@ -180,7 +149,7 @@
 
 .viewer__cap {
   margin: 12px 0 0;
-  font-size: 13px;
+  font-size: var(--t-xs);
   color: var(--ink-3);
 }
 
@@ -241,8 +210,7 @@
 }
 
 .bars li > span:first-child {
-  font: 600 15px var(--display);
-  letter-spacing: 0.03em;
+  font: 500 var(--t-sm) var(--sans);
   color: var(--ink-2);
 }
 
@@ -282,7 +250,6 @@
 
 .bars .is-z .bar i {
   background: var(--accent);
-  box-shadow: 0 0 14px var(--glow);
 }
 
 .bars__cap {
@@ -295,13 +262,13 @@
 
 .cite blockquote {
   margin: 0 0 22px;
-  font: 600 clamp(1.25rem, 2vw, 1.7rem) / 1.25 var(--display);
+  font: 600 clamp(1.2rem, 1.7vw, 1.45rem) / 1.35 var(--sans);
   text-wrap: balance;
 }
 
 .cite blockquote footer {
   margin-top: 12px;
-  font: 400 14.5px/1.5 var(--sans);
+  font: var(--w-text) var(--t-sm)/1.5 var(--sans);
   color: var(--ink-2);
 }
 
@@ -349,22 +316,19 @@
 /* ---------- Responsive ---------- */
 
 @media (max-width: 900px) {
-  .surface {
-    min-height: 340px;
+  .surface canvas {
+    flex: none;
+    height: 340px;
+    min-height: 0;
   }
 }
 
 @media (max-width: 620px) {
   .hud {
-    gap: 0 16px;
+    gap: 14px 24px;
   }
 
-  .hud div {
-    min-width: 0;
-    flex: 1;
-  }
-
-  .hud b {
+  .hud dd {
     font-size: 1.5rem;
   }
 
@@ -385,12 +349,6 @@
   .bars li .bar {
     grid-column: 1 / -1;
     grid-row: 2;
-  }
-
-  .viewer__foot .label,
-  .viewer__bar .label {
-    font-size: 9.5px;
-    letter-spacing: 0.05em;
   }
 
   .viewer__foot .num {
@@ -448,6 +406,10 @@
   background: var(--bg-2);
 }
 
+.sec .chart {
+  margin: 0;
+}
+
 .chart__head {
   display: flex;
   flex-wrap: wrap;
@@ -460,7 +422,7 @@
 
 .chart__title {
   margin: 0 !important;
-  font: 600 1.05rem/1.25 var(--display);
+  font: 600 var(--t-body)/1.35 var(--sans);
 }
 
 .chart__controls {
@@ -483,7 +445,7 @@
 
 .seg button {
   padding: 5px 10px;
-  font: 500 11.5px var(--mono);
+  font: 500 var(--t-xs) var(--sans);
   color: var(--ink-2);
   background: none;
   border: 0;
@@ -496,8 +458,8 @@
 }
 
 .seg button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--bg-3);
+  color: var(--ink);
 }
 
 .chart__legend {
@@ -505,7 +467,7 @@
   flex-wrap: wrap;
   gap: 6px 18px;
   padding: 12px 18px 0;
-  font-size: 12.5px;
+  font-size: var(--t-xs);
   color: var(--ink-2);
 }
 
@@ -532,17 +494,16 @@
 }
 
 .chart__svg text {
-  font: 500 11px var(--mono);
+  font: var(--w-text) 12px var(--sans);
   fill: var(--ink-3);
 }
 
 .chart__svg .title {
   fill: var(--ink-2);
-  letter-spacing: 0.04em;
 }
 
 .chart__svg .name {
-  font: 500 12.5px var(--sans);
+  font: 500 13px var(--sans);
   fill: var(--ink-2);
 }
 
@@ -551,7 +512,7 @@
 }
 
 .chart__svg .lbl {
-  font: 500 11.5px var(--sans);
+  font: 500 12px var(--sans);
   fill: var(--ink-2);
   paint-order: stroke;
   stroke: var(--bg-2);
@@ -661,15 +622,13 @@
   background: var(--bg);
   border: 1px solid var(--line-2);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-  font-size: 12.5px;
+  font-size: var(--t-xs);
   line-height: 1.45;
 }
 
 .chart__tip-t {
   margin-bottom: 4px;
-  font: 500 10.5px var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font: 500 12px var(--sans);
   color: var(--ink-3);
 }
 
@@ -697,13 +656,13 @@
 
 .chart__stats {
   margin: 8px 18px 0 !important;
-  font: 500 11.5px/1.5 var(--mono);
+  font: var(--w-text) var(--t-xs)/1.5 var(--sans);
   color: var(--ink-2);
 }
 
 .chart__note {
   padding: 10px 18px 14px;
-  font-size: 13px;
+  font-size: var(--t-xs);
   color: var(--ink-3);
 }
 
@@ -716,9 +675,7 @@
 
 .chart .chart__data summary {
   padding: 8px 18px;
-  font: 500 11px var(--mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font: 500 var(--t-xs) var(--sans);
   color: var(--ink-3);
   cursor: pointer;
 }
@@ -729,7 +686,7 @@
 
 .table-cap {
   margin: -0.8em 0 1.6em !important;
-  font-size: 13px;
+  font-size: var(--t-xs);
   color: var(--ink-3);
 }
 
@@ -875,7 +832,6 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  border-top: 2px solid var(--accent);
 }
 
 /* Dataset tabs */
@@ -892,8 +848,7 @@
   align-items: baseline;
   gap: 10px;
   padding: 12px 22px;
-  font: 600 16px var(--display);
-  letter-spacing: 0.04em;
+  font: 500 1rem var(--sans);
   color: var(--ink-2);
   background: none;
   border: 0;
@@ -902,7 +857,7 @@
 }
 
 .explorer__tab span {
-  font: 13px var(--mono);
+  font: var(--w-text) var(--t-xs) var(--sans);
   color: var(--ink-3);
 }
 
@@ -1139,7 +1094,6 @@
 
 .explorer__table th {
   font-size: 13.5px;
-  letter-spacing: 0.04em;
 }
 
 .explorer__table td,
@@ -1199,7 +1153,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  font: 500 14px var(--mono);
+  font: 500 0.875rem var(--sans);
   color: var(--ink-2);
   border: 1px solid var(--line-2);
   cursor: pointer;
@@ -1207,7 +1161,7 @@
 
 .explorer__chip:has(input:checked) {
   color: var(--ink);
-  border-color: var(--accent);
+  border-color: var(--ink-3);
 }
 
 .explorer__chip input {
@@ -1285,7 +1239,7 @@
 
 .explorer__btn {
   padding: 5px 10px;
-  font: 500 14px var(--mono);
+  font: 500 0.875rem var(--sans);
   color: var(--ink-2);
   background: none;
   border: 1px solid var(--line-2);
@@ -1339,7 +1293,7 @@
 
 .jump a {
   padding: 6px 14px;
-  font: 500 14px var(--mono);
+  font: 500 0.875rem var(--sans);
   color: var(--ink-2);
   text-decoration: none;
   border: 1px solid var(--line-2);
@@ -1369,7 +1323,7 @@
 
 .xfig figcaption {
   margin-top: 8px;
-  font-size: 13.5px;
+  font-size: var(--t-xs);
   line-height: 1.55;
   color: var(--ink-2);
 }
@@ -1569,7 +1523,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font: 500 11.5px var(--mono);
+  font: 500 var(--t-xs) var(--sans);
   color: var(--ink-2);
 }
 
@@ -1604,17 +1558,15 @@
   background: var(--bg-2);
   color: var(--ink);
   text-decoration: none !important;
-  transition: border-color 0.15s, transform 0.15s;
+  transition: border-color 0.15s;
 }
 
 .xcard:hover {
   border-color: var(--ink-3);
-  transform: translateY(-2px);
 }
 
 .xcard--pick {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 0 24px var(--glow);
 }
 
 .xcard--pick:hover {
@@ -1631,8 +1583,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font: 600 13px var(--mono);
-  color: var(--accent-ink);
+  font: 500 var(--t-xs) var(--mono);
+  color: var(--ink-2);
 }
 
 .xcard__k code {
@@ -1647,20 +1599,22 @@
   position: absolute;
   top: 10px;
   right: 10px;
-  padding: 2px 7px;
-  font: 600 10px var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  padding: 1px 7px;
+  font: 600 12px/1.5 var(--sans);
   color: var(--on-accent);
   background: var(--accent);
 }
 
+.prose .xcard {
+  color: var(--ink);
+}
+
 .xcard__h {
-  font: 600 15px/1.3 var(--display);
+  font: 600 var(--t-body)/1.35 var(--sans);
 }
 
 .xcard__p {
-  font-size: 13px;
+  font-size: var(--t-xs);
   line-height: 1.45;
   color: var(--ink-2);
 }
@@ -1722,7 +1676,7 @@
 }
 
 .xcards--home .xcard__p {
-  font-size: 14px;
+  font-size: var(--t-sm);
 }
 
 .xcard__s {
@@ -1732,7 +1686,7 @@
   margin-top: auto;
   padding-top: 10px;
   border-top: 1px solid var(--line);
-  font: 12px var(--mono);
+  font: var(--w-text) var(--t-xs) var(--sans);
   color: var(--ink-3);
 }
 
@@ -1755,31 +1709,40 @@
 }
 
 /* ---------- Icons ---------- */
-/* ZBioKit icons (sprite in static/img/zbiokit/icons.svg, .zb-icon in zbiokit.css). Line icons
-   sit before a small label at the 16 px minimum; filled icons head the capability cards. */
+/* ZBioKit icons (sprite in static/img/zbiokit/icons.svg, .zb-icon in zbiokit.css): one before the
+   title of a note, at the 16 px minimum. */
 
-:is(.label, .note__t) > .zb-icon {
+.note__t > .zb-icon {
   width: 16px;
   height: 16px;
-  margin-right: 0.6em;
-  vertical-align: -4px;
+  margin-right: 0.5em;
+  vertical-align: -3px;
 }
 
-/* A hero readout label can wrap on a phone: keep the wrapped words clear of the icon. */
-.hud .label {
+/* ---------- Changelog: older releases, folded (build.py, fold_releases) ---------- */
+
+.prose details.release {
+  margin: 0;
+  border-width: 1px 0 0;
+  background: none;
+}
+
+.prose details.release:last-child {
+  border-bottom-width: 1px;
+}
+
+.prose details.release > summary {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
+  padding: 12px 0;
 }
 
-/* three cards: one row where there is room for it */
-@media (min-width: 1100px) {
-  .feat {
-    grid-template-columns: repeat(3, 1fr);
-  }
+.prose details.release > summary h2 {
+  margin: 0;
+  font: 500 var(--t-body)/1.5 var(--sans);
+  letter-spacing: 0;
 }
 
-.feat > div > .zb-icon--lg {
-  display: block;
-  margin: 0 0 16px -3px; /* the drawing sits 2 of 24 units in: line its edge up with the text */
-  color: var(--ink-2);
+.prose details.release > :not(summary) {
+  margin-inline: 0;
 }

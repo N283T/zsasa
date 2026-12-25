@@ -17,7 +17,7 @@ zsasa compile-dict <input.cif[.gz|.zst]> -o <output.zsdc>
 
 ## Workflow Files
 
-A [workflow file](../guide/workflows.md) is a TOML file that keeps the input, output, calculation, classifier and batch-job settings of a run (`--workflow`; `batch --manifest` is a compatibility alias that also reads the older flat-root layout). A key the command does not read is an error when it would change the results (`[[jobs]]` under `calc`, `rsa = true` under `batch`) and a warning, printed also with `--quiet`, when it only affects reporting or the output location; see [Keys a Command Does Not Read](../guide/workflows.md#unused-keys) and the [key reference](../guide/workflows.md#key-reference).
+A [workflow file](../guide/workflows.md) is a TOML file that keeps the settings of a run; pass it with `--workflow`. See the [key reference](../guide/workflows.md#key-reference) and what happens to [keys a command does not read](../guide/workflows.md#unused-keys).
 
 ## Subcommands
 
@@ -59,6 +59,8 @@ Convert a CCD dictionary from CIF text (`.cif`, `.cif.gz` or `.cif.zst`) to the 
 zsasa compile-dict components.cif.gz -o components.zsdc
 ```
 
+<details><summary>When it stops, and which files <code>--ccd</code> rejects</summary>
+
 `compile-dict` stops with a non-zero exit status, and writes no output file (an existing file at the output path is left untouched), when:
 
 - the input contains no components (no `_chem_comp_atom` loop with rows);
@@ -66,6 +68,8 @@ zsasa compile-dict components.cif.gz -o components.zsdc
 - a component ID is longer than 255 bytes.
 
 `--ccd=` rejects a ZSDC file whose lengths, counts or bond orders are invalid, that is shorter than its counts say, that lists a component twice, or that has bytes after its last component. The error names the problem (for example `InvalidAtomLength` or `UnexpectedEof`). Files written by earlier versions of `compile-dict` load unchanged.
+
+</details>
 
 ## Options
 
@@ -83,6 +87,12 @@ The three commands share most of their options but not all of them. The **Comman
 | `--lr-trig=MODE` | [Arc angles](../guide/algorithms.mdx#lee-richards-arc-angles) of LR: `exact` (`acos`/`atan2`) or `fast` (the polynomial approximation of zsasa 0.9.1 and earlier, totals a few tenths of a percent too high). Accepted and unused with `--algorithm=sr`, like `--n-slices` | `exact` | calc, batch, traj |
 | `--bitmask=MODE` | Use the [bitmask lookup table](../guide/algorithms.mdx#bitmask-lut-optimization) (SR only, n_points 1-1024). `table`: the table decides every test point, fastest and approximate. `filter`: the table decides the test points it can decide without rounding and the distance test the rest, which gives [the results of plain SR](../guide/algorithms.mdx#table-and-filter-modes) in less time. A mode is required | off | calc, batch, traj |
 | `--use-bitmask` | Same as `--bitmask=table` (the older spelling) | off | calc, batch, traj |
+| `--threads=N` | Number of threads (0 = auto-detect). `calc` and `traj` use them for the calculation; `batch` runs that many files at once, and an explicit value may exceed the CPU count for I/O-bound file sets | `0` | calc, batch, traj |
+
+<details><summary>Experimental bitmask options</summary>
+
+| Option | Description | Default | Commands |
+|--------|-------------|---------|----------|
 | `--bitmask-lut-mode=MODE` | Bitmask LUT reuse mode: `single`, `per-frame`, or `cycle`; non-default modes require `--bitmask=table` | `single` | traj |
 | `--bitmask-correction` | Experimental exposed-fraction correction for bitmask quantization bias; requires `--bitmask=table`. Planned for removal; use `--bitmask=filter` for the areas of standard SR | off | calc, batch, traj |
 | `--bitmask-correction-coeff=V` | Override the experimental correction coefficient; planned for removal with `--bitmask-correction` | `0.020` | calc, batch, traj |
@@ -91,7 +101,8 @@ The three commands share most of their options but not all of them. The **Comman
 | `--fine-points=N` | Fine adaptive SR test points; defaults to explicit `--n-points`, otherwise 256 | `256` | batch |
 | `--adaptive-low=X` | Accept coarse result when exposed fraction is ≤ X | `0.10` | batch |
 | `--adaptive-high=X` | Accept coarse result when exposed fraction is ≥ X | `0.90` | batch |
-| `--threads=N` | Number of threads (0 = auto-detect). `calc` and `traj` use them for the calculation; `batch` runs that many files at once, and an explicit value may exceed the CPU count for I/O-bound file sets | `0` | calc, batch, traj |
+
+</details>
 
 ### Classifier Options
 
@@ -212,113 +223,52 @@ Every option marked `traj` in the [algorithm](#algorithm-options), [classifier](
 
 ## Examples
 
-### Basic Calculations
+### Single Files
 
 ```bash
-# mmCIF input
-./zig-out/bin/zsasa calc structure.cif output.json
+# Any supported input: mmCIF, BinaryCIF, PDB, SDF/MOL or JSON
+zsasa calc structure.cif output.json
 
-# PDB input
-./zig-out/bin/zsasa calc structure.pdb output.json
+# More test points, in single precision
+zsasa calc --n-points=200 --precision=f32 structure.cif output.json
 
-# JSON input
-./zig-out/bin/zsasa calc atoms.json output.json
-```
-
-### Algorithm Selection
-
-```bash
 # Lee-Richards with 50 slices
-./zig-out/bin/zsasa calc --algorithm=lr --n-slices=50 structure.cif output.json
+zsasa calc --algorithm=lr --n-slices=50 structure.cif output.json
 
-# Lee-Richards with the approximate arc angles of zsasa 0.9.1 and earlier
-./zig-out/bin/zsasa calc --algorithm=lr --lr-trig=fast structure.cif output.json
+# NACCESS radii, or your own
+zsasa calc --classifier=naccess structure.cif output.json
+zsasa calc --config=custom.toml structure.cif output.json
 
-# Shrake-Rupley with 200 test points
-./zig-out/bin/zsasa calc --algorithm=sr --n-points=200 structure.cif output.json
-```
+# Some chains, by author chain ID
+zsasa calc --auth-chain --chain=A,B structure.cif output.json
 
-### Performance Tuning
+# One model of an NMR ensemble (the first by default)
+zsasa calc --model=2 nmr_structure.cif output.json
 
-```bash
-# Fast mode: f32 precision
-./zig-out/bin/zsasa calc --precision=f32 structure.cif output.json
+# Ligands, ions and water, but not sulfate and glycerol
+zsasa calc --include-hetatm --include-water --exclude-residues=SO4,GOL structure.pdb output.json
 
-# Multi-threaded
-./zig-out/bin/zsasa calc --threads=4 structure.cif output.json
+# The second molecule of an SDF file
+zsasa calc --mol=2 molecules.sdf output.json
 
-# Show timing breakdown
-./zig-out/bin/zsasa calc --timing structure.cif output.json
-```
-
-### Classifier Usage
-
-```bash
-# NACCESS classifier
-./zig-out/bin/zsasa calc --classifier=naccess structure.cif output.json
-
-# Custom config
-./zig-out/bin/zsasa calc --config=custom.toml structure.cif output.json
-```
-
-### Small Molecules
-
-```bash
-# Second molecule of a multi-molecule SDF file
-./zig-out/bin/zsasa calc --mol=2 molecules.sdf output.json
-```
-
-### Chain/Model Filtering
-
-```bash
-# Single chain
-./zig-out/bin/zsasa calc --chain=A structure.cif output.json
-
-# Multiple chains
-./zig-out/bin/zsasa calc --chain=A,B,C structure.cif output.json
-
-# Specific model (NMR); without --model the first model is read
-./zig-out/bin/zsasa calc --model=2 nmr_structure.cif output.json
-
-# Every model superimposed into one structure
-./zig-out/bin/zsasa calc --model=all nmr_structure.cif output.json
-
-# Use auth chain IDs
-./zig-out/bin/zsasa calc --auth-chain --chain=A structure.cif output.json
-```
-
-### Atom Filtering
-
-By default, hydrogen atoms and HETATM records (ligands, ions, waters) are excluded, whichever classifier is used.
-
-```bash
-# Include hydrogen atoms
-./zig-out/bin/zsasa calc --include-hydrogens structure.pdb output.json
-
-# Include HETATM records: ligands and ions (water is still left out)
-./zig-out/bin/zsasa calc --include-hetatm structure.pdb output.json
-
-# Include both
-./zig-out/bin/zsasa calc --include-hydrogens --include-hetatm structure.pdb output.json
-
-# Keep the water too, but not sulfate and glycerol
-./zig-out/bin/zsasa calc --include-hetatm --include-water --exclude-residues=SO4,GOL structure.pdb output.json
+# Check the input without calculating
+zsasa calc --validate structure.cif
 ```
 
 ### Batch Processing
 
 ```bash
 # Basic batch processing
-./zig-out/bin/zsasa batch input_dir/ output_dir/
+zsasa batch input_dir/ output_dir/
 
 # Multi-threaded (file-level parallelism)
-./zig-out/bin/zsasa batch --threads=8 input_dir/ output_dir/
+zsasa batch --threads=8 input_dir/ output_dir/
 
 # One JSONL file for all structures (without -o the rows go to standard output)
-./zig-out/bin/zsasa batch --format=jsonl -o results.jsonl input_dir/
+zsasa batch --format=jsonl -o results.jsonl input_dir/
 
 # With workflow file
-./zig-out/bin/zsasa batch --workflow bsa.toml
+zsasa batch --workflow bsa.toml
 ```
 
 Workflows can also calculate several chain sets per file with [chain maps](../guide/workflows.md#per-file-chain-maps), and buried surface area with a [BSA analysis](../guide/workflows.md#bsa-analysis).
@@ -326,30 +276,12 @@ Workflows can also calculate several chain sets per file with [chain maps](../gu
 ### Trajectory Analysis
 
 ```bash
-# Basic trajectory analysis
+# Every frame, or every 10th
 zsasa traj trajectory.xtc topology.pdb
-
-# With NACCESS classifier
-zsasa traj trajectory.xtc topology.pdb --classifier=naccess
-
-# Every 10th frame
 zsasa traj trajectory.xtc topology.pdb --stride=10
 
-# Frames 100-200 only
-zsasa traj trajectory.xtc topology.pdb --start=100 --end=200
-
-# Write the CSV to a chosen file
-zsasa traj trajectory.xtc topology.pdb -o sasa.csv
-
-# Lee-Richards algorithm with f64 precision
-zsasa traj trajectory.xtc topology.pdb --algorithm=lr --precision=f64
-```
-
-### Validation Only
-
-```bash
-# Validate without calculation
-./zig-out/bin/zsasa calc --validate structure.cif
+# Frames 100-200, to a chosen file
+zsasa traj trajectory.xtc topology.pdb --start=100 --end=200 -o sasa.csv
 ```
 
 ---
@@ -359,6 +291,8 @@ zsasa traj trajectory.xtc topology.pdb --algorithm=lr --precision=f64
 Errors are written to standard error and the command exits with status 1. `<...>` marks a value taken from the command line or the input.
 
 ### Command line
+
+<details><summary>Messages about the command line and workflow files</summary>
 
 | Message | Command | Description |
 |---------|---------|-------------|
@@ -390,7 +324,11 @@ Errors are written to standard error and the command exits with status 1. `<...>
 | `Error: <key> ...` | calc, batch | A workflow key the command cannot honor, for example `Error: [[jobs]] is read only by 'zsasa batch --workflow' and calc would ignore it: ...` or `Error: [calculation] rsa = true is not supported by batch (only calc writes RSA tables): ...`. The message names the key and says what to do; every such key is listed before the command stops with `Error: InvalidArgument` and exit status 1. See [Keys a Command Does Not Read](../guide/workflows.md#unused-keys) |
 | `Warning: <key> ...` | calc, batch | A workflow key or option that the command does not read and that only affects reporting or the output location, for example `Warning: [output] dir is read only by 'zsasa batch --workflow' and calc ignores it: ...`. The run goes on and the exit status is not changed; the warning is printed with `--quiet` too |
 
+</details>
+
 ### Input files
+
+<details><summary>Messages about input files</summary>
 
 | Message | Command | Description |
 |---------|---------|-------------|
@@ -403,6 +341,8 @@ Errors are written to standard error and the command exits with status 1. `<...>
 | `Error: 1 output name is shared by more than one input:` | batch | Several inputs would write the same output file (`<n> output names are ...` for several names); see [Batch Processing](../guide/batch.md#basic-directory-batch) |
 | `Error running workflow job '<job>': <cause>` | batch | A workflow job could not run: `cannot read input directory '<dir>': <name>`, `its inputs share output names (listed above)`, `cannot create output directory '<dir>': <name>` or `cannot create JSONL output '<path>': <name>`. The other jobs still run, `<n> of <m> jobs failed: <jobs>` follows the totals, and the command ends with `Error: WorkflowJobFailed`; see [Workflow Files](../guide/workflows.md#failures) |
 | `<n> of <m> inputs failed:` | batch | Not an error exit: inputs that could not be processed, one per line with the reason, printed at the end of the run also with `--quiet`. A workflow prints `Job '<job>': <n> of <m> inputs failed:` for each job; see [Batch Processing](../guide/batch.md#failed-inputs) |
+
+</details>
 
 ## Exit Codes
 

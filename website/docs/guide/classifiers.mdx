@@ -189,13 +189,19 @@ type = "C_ALI"
 - `[types]`: atom types, each with a `radius` in Å and a `class`, `"polar"` or `"apolar"`
 - `[[atoms]]`: maps a (residue, atom) pair to a type; residue `"ANY"` is a fallback for every residue
 
+<details><summary>What makes a file invalid</summary>
+
 The file is checked strictly, and a rejected file stops the run with an error that names the problem and the line (`Error loading config file 'my_radii.toml' (line 4): RadiusOutOfRange`):
 
 - Every `radius` is a number greater than 0 and at most 100 Å, the same range JSON input uses (`RadiusOutOfRange`). A value such as `1e300`, `inf` or `nan` would make the areas overflow, and earlier versions accepted it.
 - Nothing may follow a value on its line except a `#` comment (`UnexpectedCharacter`).
 - A key appears once per table, `[[atoms]]` entry and inline table (`DuplicateKey`; a type name defined twice is `DuplicateType`), and each `[table]` header appears once (`DuplicateTable`). Earlier versions used the first value and ignored the rest silently.
 
+</details>
+
 ### Migrating from legacy FreeSASA-style text
+
+<details><summary>Convert an old text file to TOML</summary>
 
 FreeSASA-style text files are no longer read. Convert each type row and atom mapping to TOML:
 
@@ -216,6 +222,8 @@ residue = "ANY"
 atom = "CA"
 type = "C_ALI"
 ```
+
+</details>
 
 ## CCD Classifier
 
@@ -270,8 +278,6 @@ HETATM records (ligands, ions, waters) are excluded by default with every classi
 
 Modified residues that a file records as HETATM inside a polymer chain (for example selenomethionine, `MSE`) are excluded by default as well, which leaves a gap in the chain. Include HETATM when a structure has such residues.
 
-Versions up to 0.9.1 included HETATM automatically whenever the CCD classifier was active on the command line, which made the default CLI result differ from the Python `process_directory()` default.
-
 ### External CCD Dictionary
 
 `--ccd` takes single components or the entire wwPDB CCD:
@@ -305,14 +311,13 @@ wget https://files.wwpdb.org/pub/pdb/data/monomers/components.cif.gz
 
 # Compile to binary ZSDC format
 zsasa compile-dict components.cif.gz -o components.zsdc
-
-# Use with CCD classifier
-zsasa calc --classifier=ccd --ccd=components.zsdc structure.pdb output.json
 ```
 
 A component in a ZSDC file can hold at most 65,535 atoms and 65,535 bonds; the [command reference](../cli/commands.md#compile-dict---compile-ccd-dictionary) lists the errors.
 
 ### Hybridization Analysis
+
+<details><summary>How bonds become radii, step by step</summary>
 
 The CCD classifier determines van der Waals radii through the following process:
 
@@ -325,6 +330,8 @@ The CCD classifier determines van der Waals radii through the following process:
 For example, an aromatic CH carbon like PHE CD1 (two ring bonds to heavy atoms, one hydrogen) is classified as sp2 with a hydrogen, receiving a radius of 1.76 Å. A carboxyl carbon like ASP CG (one double bond to O, two single bonds to heavy atoms, no hydrogen) is also sp2 but receives 1.61 Å. A typical aliphatic carbon like ALA CB (one single bond to CA, three hydrogens) is sp3, receiving 1.88 Å.
 
 The result does not depend on whether the component lists its hydrogens. wwPDB CCD entries and most SDF files list them; a hydrogen-free definition gives the same radii because the missing hydrogens are inferred from the unfilled valence.
+
+</details>
 
 ## Supported Residues
 
@@ -358,6 +365,8 @@ Element radii come from Mantina et al. (2009) for the elements common in biomole
 
 The CLI reports both groups, for example `Classifier 'NACCESS': 154 atoms classified, 150 fallback` for a 20-residue peptide with 150 explicit hydrogens. An atom that neither the table nor any element covers (an unknown element, with no name to guess from) keeps the radius the input gave it, and the summary adds `, N kept the input radius`.
 
+<details><summary>How an element is guessed from a name</summary>
+
 The name-based guess in step 3 follows PDB naming:
 
 - A name starting with H, C, N, O, P or S is that element: `HG21` is hydrogen, `CD1` is carbon, `NA` in `HEM` is nitrogen, `PB` in `ATP` is phosphorus
@@ -365,6 +374,8 @@ The name-based guess in step 3 follows PDB naming:
 - Other names are read as a two-letter element where one exists (`FE`, `BR1`)
 
 It cannot recognize a metal or halogen named like an organic atom inside a larger residue (`CU1` in `CUA`, `CL1` in a ligand), so supply the element whenever the input format allows it. The Python functions `classify_atoms` and `get_radius` take no element and use the same guess for NACCESS and OONS.
+
+</details>
 
 The CCD classifier avoids this fallback wherever it has CCD data: inline in mmCIF input, or from `--ccd=<path>` for PDB input and batch runs.
 
@@ -381,7 +392,11 @@ To avoid ambiguity (e.g., "CA" = Carbon-alpha vs Calcium), include an `element` 
 - Atomic number 6 = Carbon (Cα)
 - Atomic number 20 = Calcium (metal ion)
 
+<details><summary>Which entry wins when table and element disagree</summary>
+
 With every built-in classifier the element column decides here: the calcium ion gets the calcium radius, not the carbon radius of the `CA` entry in the NACCESS and OONS tables. An entry of those two tables is used only when the element column agrees with the element the table names the atom after (C, N, O, S, P, Se), or has no value for the atom.
+
+</details>
 
 ## References
 

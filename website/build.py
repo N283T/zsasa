@@ -272,6 +272,29 @@ def preprocess(text: str) -> str:
     return TABS.sub(tabs, ADMONITION.sub(admonition, text))
 
 
+def fold_releases(body: str, shown: int = 2) -> str:
+    """Fold every release of the changelog page after the first ``shown`` sections.
+
+    The heading becomes the summary, so its anchor and its entry in the table of
+    contents keep working; its link to GitHub moves into the fold, where a click on the
+    version cannot leave the page. Done here because the release scripts edit the Markdown.
+    """
+
+    def fold(release: str) -> str:
+        heading, rest = release.split("</h2>", 1)
+        link = re.search(r'<a href="(https://github\.com/[^"]+)">(.*?)</a>', heading)
+        if link:
+            heading = heading.replace(link.group(), link.group(2))
+            rest = f'\n<p><a href="{link.group(1)}">Release on GitHub</a></p>{rest}'
+        return (
+            f'<details class="release"><summary>{heading}</h2></summary>'
+            f"{rest}</details>\n"
+        )
+
+    intro, *releases = re.split(r"(?=<h2 )", body)
+    return "".join([intro, *releases[:shown], *map(fold, releases[shown:])])
+
+
 def inline_text(inline: Token) -> str:
     return "".join(
         c.content for c in inline.children or [] if c.type in ("text", "code_inline")
@@ -375,6 +398,8 @@ class Site:
                     child.attrSet("src", self.resolve(child.attrGet("src"), page))
 
         body = self.md.renderer.render(tokens, self.md.options, {})
+        if page.doc_id == "changelog":
+            body = fold_releases(body)
         # Raw HTML in the docs hard-codes the deployed base path.
         page.body = self.expand(
             re.sub(rf'(src|href)="{BASE_PATH}', rf'\1="{page.root}', body)

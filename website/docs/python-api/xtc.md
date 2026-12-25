@@ -10,9 +10,7 @@ The `zsasa.xtc` module provides a standalone XTC trajectory reader kept for comp
 | Existing code already using `zsasa.xtc` or `zsasa.dcd` | `zsasa.xtc` / `zsasa.dcd` |
 | Need MDTraj/MDAnalysis ecosystem objects | `zsasa.mdtraj` or `zsasa.mdanalysis` |
 
-## Compatibility Status
-
-`zsasa.xtc` remains supported for existing users, but new trajectory formats are not planned for zsasa Python modules. Use pyztraj for new direct trajectory-file workflows.
+`zsasa.xtc` stays supported, but new trajectory formats are not planned for the zsasa Python modules.
 
 ## XtcReader
 
@@ -81,21 +79,6 @@ with XtcReader("trajectory.xtc") as reader:
         print(f"First atom: {frame.coords[0]}")
 ```
 
-### Example: Manual Control
-
-```python
-from zsasa.xtc import XtcReader
-
-reader = XtcReader("trajectory.xtc")
-try:
-    frame = reader.read_frame()
-    while frame is not None:
-        # Process frame...
-        frame = reader.read_frame()
-finally:
-    reader.close()
-```
-
 ---
 
 ## XtcFrame
@@ -124,6 +107,8 @@ Represents a single frame from an XTC trajectory.
 
 High-level function for SASA calculation on XTC trajectories.
 
+<details><summary>Full signature</summary>
+
 ```python
 def compute_sasa_trajectory(
     xtc_path: str | Path,
@@ -143,6 +128,8 @@ def compute_sasa_trajectory(
     bitmask: Literal["table", "filter"] | None = None,
 ) -> TrajectorySasaResult
 ```
+
+</details>
 
 **Parameters:**
 
@@ -229,6 +216,8 @@ result = compute_sasa_trajectory("trajectory.xtc", radii)
 
 Memory-efficient variant of `compute_sasa_trajectory`: frames are read and processed in chunks, and the per-atom SASA arrays are discarded after the per-frame totals (and optional per-residue sums) have been accumulated. Use it for long trajectories when you do not need per-atom values.
 
+<details><summary>Full signature</summary>
+
 ```python
 def compute_sasa_trajectory_summary(
     xtc_path: str | Path,
@@ -250,6 +239,8 @@ def compute_sasa_trajectory_summary(
     bitmask: Literal["table", "filter"] | None = None,
 ) -> TrajectorySasaSummaryResult
 ```
+
+</details>
 
 It takes the parameters of [`compute_sasa_trajectory`](#compute_sasa_trajectory) and two more:
 
@@ -359,19 +350,3 @@ Result container for trajectory SASA calculation.
 | Topology support | From ztraj loaders | Manual radii | From topology | From topology |
 | Atom selection | Yes | No | Yes | Yes |
 | Status | Preferred for direct trajectory files | Legacy compatibility | Ecosystem integration | Ecosystem integration |
-
-### When to Use pyztraj
-
-- You need direct trajectory-file I/O in Python
-- You work with TRR, DCD, AMBER NetCDF, or multiple trajectory formats
-- You want trajectory-native analysis such as SASA near the I/O layer
-
-### When to Use zsasa.xtc
-
-- You are maintaining existing code that already imports `zsasa.xtc`
-- You only need the legacy XTC compatibility API
-
-### When to Use MDTraj/MDAnalysis
-
-- You need MDTraj or MDAnalysis topology/selection objects
-- You already use those ecosystems for upstream trajectory handling

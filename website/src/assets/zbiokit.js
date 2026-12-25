@@ -1,4 +1,4 @@
-// synced from zbiokit-projects@a290bc1 by brand/site/sync.py; do not edit here
+// synced from zbiokit-projects@d470f7d by brand/site/sync.py; do not edit here
 // ZBioKit site shell: theme toggle (fires "themechange"), tabs, copy buttons, picture zoom, docs
 // menu and table of contents.
 // Source of truth: zbiokit-projects/brand/site/zbiokit.js. Do not edit the copy in a tool's
@@ -118,6 +118,17 @@
     const open = document.body.classList.toggle("menu-open");
     menu.setAttribute("aria-expanded", String(open));
   });
+
+  // Docs: a link to something inside a closed <details> opens it first.
+  const reveal = () => {
+    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    let fold = target?.closest("details:not([open])");
+    if (!fold) return;
+    for (; fold; fold = fold.parentElement.closest("details:not([open])")) fold.open = true;
+    target.scrollIntoView();
+  };
+  window.addEventListener("hashchange", reveal);
+  reveal();
 
   // Docs: table-of-contents scroll spy.
   const links = [...document.querySelectorAll(".toc a")];

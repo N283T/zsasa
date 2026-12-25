@@ -151,7 +151,9 @@ filename,id,chains,asym_id_type
 2222.cif,complex_2222,"X,Y",label
 ```
 
-A row with `A,C` gives the SASA of the A+C complex, in which the two chains occlude each other, not of A and C separately. The first three rows above give SASA(A), SASA(B+C) and SASA(A+B+C); a chain map does not calculate ΔSASA or BSA, so derive those downstream (or use a [BSA analysis](#bsa-analysis)). The same map can be written as JSON:
+A row with `A,C` gives the SASA of the A+C complex, in which the two chains occlude each other, not of A and C separately. The first three rows above give SASA(A), SASA(B+C) and SASA(A+B+C); a chain map does not calculate ΔSASA or BSA, so derive those downstream (or use a [BSA analysis](#bsa-analysis)).
+
+<details><summary>The same map as JSON</summary>
 
 ```json
 [
@@ -161,17 +163,21 @@ A row with `A,C` gives the SASA of the A+C complex, in which the two chains occl
 ]
 ```
 
+</details>
+
 Keep a JSON map outside the input directory, where `.json` would be read as a structure. Chain maps work with PDB, mmCIF and BinaryCIF input, not with JSON atom arrays or SDF molecules. These are rejected: missing or duplicate IDs, mixed `asym_id_type` values for one file, empty chain lists, and a job with both `chains` and `chain_map`. Every input file needs a map entry; one without is written as a failed result.
 
 For mmCIF and BinaryCIF, `label` matches `_atom_site.label_asym_id` and `auth` matches `_atom_site.auth_asym_id`; PDB has one chain-ID field, which both select. The choice also sets the residue numbers of residue- and atom-level output: `label_seq_id` with `label` (`auth_seq_id` for waters and ligands, which have no `label_seq_id`), `auth_seq_id` with `auth`.
 
-**How a map runs.**
+<details><summary>How a map runs: threads, order and progress</summary>
 
 - Each file is read, decompressed, parsed and classified once, and all its selections are calculated from that. Chain sets are compared as sets: `["B", "C"]` and `["C", "B"]` share one calculation and still give two rows, each with its own ID and chain order.
 - `threads` sets the number of concurrent file workers. With more than one worker, each SASA calculation uses one thread, so threads are not nested; with one file, its calculations get all the threads.
 - Files with more selections start first (filename order breaks ties), without reading any file to decide. Once every file is claimed, idle workers help with the selections of files still running, so one large assembly with thousands of selections does not finish on a single core. A worker holds at most one parsed structure at a time. Generic batch scans, BSA workflows and one-row-per-file maps keep their usual order.
 - Progress advances once per file, after all its selections finish.
 - Rows are written as selections finish: the rows of one chain set come out together, but other rows can appear in any order, so join on `filename` and `id` rather than on row order.
+
+</details>
 
 **Output.** A map with several selections per file requires JSONL output (and `total_area = true`). Each selection gives one complete success or error row:
 
@@ -257,7 +263,7 @@ filename,id,partner_a,partner_b,asym_id_type
 2xyz.cif,interaction-003,A,"B,C",label
 ```
 
-The equivalent JSON is:
+<details><summary>The same map as JSON</summary>
 
 ```json
 [
@@ -278,14 +284,20 @@ The equivalent JSON is:
 ]
 ```
 
+</details>
+
 For the first row zsasa calculates A+B, C+D and A+B+C+D, so `delta_sasa_total = sasa(A+B) + sasa(C+D) - sasa(A+B+C+D)`. `id` and `asym_id_type` follow the rules of [chain maps](#per-file-chain-maps): `id` is required when a file has several rows and is unique across the map, a one-row-per-file map may omit it (the ID is then the filename, as for fixed `partner_a`/`partner_b`), and `asym_id_type` defaults to `label` and is the same for all rows of a file, which can differ from file to file.
 
 ### Output and progress
 
 - One row per interface. A success row has `status = "ok"` and its `id`. An invalid chain selection, a read, parse, classification or calculation failure, or a map row whose file is missing gives a `status = "err"` row with the same `filename` and `id`; an input file without a map entry gives an error row with its filename as the ID.
+<details><summary>Row order, threads and the progress bar</summary>
+
 - Rows of different files are written in completion order, each row whole; within a file they follow the map order.
 - `threads` (or `--threads=N`) sets the number of files processed at once, and an explicit value may exceed the CPU count for I/O-bound data sets. With several workers, each SASA calculation uses one thread and the interfaces of a file run one after another on the same parsed input; with one file or one worker, the calculations of that file get all the threads.
 - Progress advances once per file after all its interfaces finish, also for a file that fails. `quiet = true` or `--quiet` hides it. The progress bar needs standard error to be a terminal: redirecting standard error (also `2>&1 | tee`) turns it off, while piping standard output alone leaves it on the terminal, not in `tee`.
+
+</details>
 
 ### Fields
 
@@ -308,12 +320,16 @@ Atom rows add `atom_index` (zero-based in the selected interface complex), `atom
 
 With `polar = true` under `[calculation]` (or `--polar`), each row also splits its areas into polar and apolar parts, written after `bsa`:
 
+<details><summary>The polar and apolar fields</summary>
+
 | Field | Value |
 | --- | --- |
 | `sasa_partner_a_polar`, `sasa_partner_a_apolar` | split of `sasa_partner_a` |
 | `sasa_partner_b_polar`, `sasa_partner_b_apolar` | split of `sasa_partner_b` |
 | `sasa_complex_polar`, `sasa_complex_apolar` | split of `sasa_complex` |
 | `delta_sasa_polar`, `delta_sasa_apolar` | `partner_a + partner_b - complex` of each part; they add up to `delta_sasa_total` |
+
+</details>
 
 The atoms are classed as in [Polar/Apolar Split in JSONL](batch.md#polar-split). Like `delta_sasa_total`, the two ΔSASA parts are not halved.
 
@@ -333,7 +349,11 @@ Job 'complex_ab': 2 of 40 inputs failed:
   empty.cif: read/parse failed: NoAtomSiteLoop
 ```
 
+<details><summary>Long lists, chain maps and BSA runs</summary>
+
 At most 20 inputs are listed per job; a last line counts the rest and names the JSONL file that has a row for each (`... and 131 more (every failure is a "status":"err" row in results/chain_a.jsonl)`). A [chain-map](#per-file-chain-maps) job counts selections and a [BSA analysis](#bsa-analysis) counts interfaces, named `file [id]`.
+
+</details>
 
 **Failed jobs** make `zsasa batch --workflow` exit with status 1. A job fails when its input directory is missing, its inputs would [share a per-file output name](batch.md#basic-directory-batch), or its output directory or JSONL file cannot be created. When zsasa runs the jobs one after another, the other jobs still run, and the failed ones are reported with their cause and not counted among the inputs:
 
@@ -361,19 +381,7 @@ For example, this run takes everything from the workflow except the thread count
 zsasa batch structures/ results/ --workflow bsa.toml --threads=16
 ```
 
-## Workflow Jobs vs CLI Chain Filters
-
-`batch --chain=A` is for a single ad hoc run without a workflow; with `--workflow` it stops with `--workflow cannot be combined with --chain`. In a workflow, put chain selections in named jobs:
-
-```toml
-[[jobs]]
-name = "chain_a"
-chains = ["A"]
-
-[[jobs]]
-name = "complex_ab"
-chains = ["A", "B"]
-```
+`batch --chain=A` is for a single run without a workflow and stops with an error next to `--workflow`; in a workflow, put chain selections in named [jobs](#batch-workflow-example).
 
 ## Custom Classifier Configs
 
@@ -384,10 +392,6 @@ A batch workflow sets a custom classifier (a TOML file) in its `[classifier]` se
 type = "custom"
 config = "my_classifier.toml"
 ```
-
-## Residue Maps
-
-`residue_map = true` under `[calculation]` adds compact residue arrays to JSONL rows, like `--residue-map` with `--format=jsonl`.
 
 ## JSONL Output Options
 
@@ -427,6 +431,8 @@ The whole file is rejected, with `Error reading workflow file '<path>': <name>`,
 
 ### `[input]`
 
+<details><summary><code>path</code>, <code>dir</code>, <code>chain</code>, <code>model</code>, <code>mol</code></summary>
+
 | Key | Type | Default | Used by | Description |
 |-----|------|---------|---------|-------------|
 | `path` | string | none | calc | Input structure file. A positional input argument overrides it. `batch` rejects it: set `dir` |
@@ -435,7 +441,11 @@ The whole file is rejected, with `Error reading workflow file '<path>': <name>`,
 | `model` | integer ≥ 1 or `"all"` | first model | calc | Model number, or every model superimposed (`--model`). `batch` rejects it and reads the first model |
 | `mol` | string | first molecule | calc | Molecule title or 1-based index in a multi-molecule SDF (`--mol`). `batch` rejects it (it processes every molecule) |
 
+</details>
+
 ### `[output]` and `[output.jsonl]`
+
+<details><summary><code>path</code>, <code>dir</code>, <code>format</code>, <code>atom_areas</code>, <code>atom_identity</code>, <code>total_area</code> and 2 more</summary>
 
 | Key | Type | Default | Used by | Description |
 |-----|------|---------|---------|-------------|
@@ -453,7 +463,11 @@ The `[output.jsonl]` keys apply to batch JSONL output only. See [JSONL Output Op
 | `decimals` | integer 0-15 | full precision | batch | Round floating-point values (`--jsonl-decimals`) |
 | `metadata` | string | `"none"` | batch | `"none"` or `"sidecar"` (write `<job>.meta.json`) |
 
+</details>
+
 ### `[calculation]`
+
+<details><summary><code>algorithm</code>, <code>threads</code>, <code>probe_radius</code>, <code>n_points</code>, <code>n_slices</code>, <code>lr_trig</code> and 16 more</summary>
 
 | Key | Type | Default | Used by | Description |
 |-----|------|---------|---------|-------------|
@@ -480,7 +494,11 @@ The `[output.jsonl]` keys apply to batch JSONL output only. See [JSONL Output Op
 | `polar` | boolean | `false` | calc, batch | `calc`: polar/nonpolar summary; implies `per_residue`. `batch`: split the areas of each JSONL row into polar and apolar parts (`--polar`); needs JSONL output |
 | `validate_only` | boolean | `false` | calc | Validate the input without calculating (`--validate`). `batch` rejects `true` |
 
+</details>
+
 ### `[classifier]`
+
+<details><summary><code>type</code>, <code>config</code>, <code>ccd</code>, <code>sdf</code></summary>
 
 | Key | Type | Default | Used by | Description |
 |-----|------|---------|---------|-------------|
@@ -491,7 +509,11 @@ The `[output.jsonl]` keys apply to batch JSONL output only. See [JSONL Output Op
 
 Set `type = "ccd"` whenever `ccd` or `sdf` is given. A file that combines them with another classifier type is rejected with `InvalidClassifierConfig`.
 
+</details>
+
 ### `[analysis]`
+
+<details><summary><code>type</code>, <code>name</code>, <code>partner_a</code>, <code>partner_b</code>, <code>chain_map</code>, <code>level</code> and 1 more</summary>
 
 | Key | Type | Default | Used by | Description |
 |-----|------|---------|---------|-------------|
@@ -503,6 +525,8 @@ Set `type = "ccd"` whenever `ccd` or `sdf` is given. A file that combines them w
 | `atom_output` | boolean | `false` | batch | Add atom-level ΔSASA; requires `level = "residue"` |
 
 See [BSA / ΔSASA Analysis](#bsa-analysis) for the output.
+
+</details>
 
 ### `[[jobs]]`
 
@@ -546,6 +570,8 @@ The legacy flat-root keys follow the key they stand for (`input_dir` is `[input]
 
 ## Legacy Flat-root Manifests
 
+<details><summary>The older layout, and which key each flat key stands for</summary>
+
 Batch also reads the older manifest layout, in which the settings sit at the root of the file instead of in sections. It is selected automatically when the root contains any of the flat keys below, and it is read by `--manifest` as well as `--workflow`:
 
 ```toml
@@ -573,6 +599,8 @@ name = "all"
 | `algorithm`, `threads`, `probe_radius`, `n_points`, `n_slices`, `precision`, `include_hydrogens`, `include_hetatm`, `use_bitmask`, `timing`, `quiet`, `auth_chain`, `residue_map` | the key of the same name in `[calculation]` |
 
 `version` is required, `kind` is optional, and `[[jobs]]` entries work as above. A legacy manifest cannot also contain sections such as `[input]` or `[calculation]`, and it cannot use the keys that only exist in the sectioned layout (`custom` classifiers, `[output.jsonl]`, `[analysis]`, `lr_trig`, `bitmask`, `per_residue`, `rsa`, `polar`, `validate_only`): the file is rejected (`UnknownField`, or `InvalidClassifierConfig` for `classifier = "custom"`). New files should use the sectioned layout.
+
+</details>
 
 ## Reference
 
