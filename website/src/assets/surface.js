@@ -82,51 +82,25 @@
   }
 
   const paths = [];
-  function draw(angle, t) {
+  function draw(angle) {
     const s = Math.min(W / (2 * (half + 2)), H / 42);
     const ca = Math.cos(angle), sa = Math.sin(angle);
-    const scan = half * 0.92 * Math.sin(t * 0.00042);
     ctx.clearRect(0, 0, W, H);
-    for (let b = 0; b <= BINS; b++) paths[b] = new Path2D();
+    for (let b = 0; b < BINS; b++) paths[b] = new Path2D();
     for (let i = 0; i < M; i++) {
       // Spin about the molecule's long (x) axis, then tilt in the screen plane.
       const x = px[i], y = py[i] * ca - pz[i] * sa, z = py[i] * sa + pz[i] * ca;
       const sx = W / 2 + (x * ct - y * st) * s, sy = H / 2 - (x * st + y * ct) * s;
-      if (Math.abs(x - scan) < 0.55) {
-        paths[BINS].rect(sx - 1.3, sy - 1.3, 2.6, 2.6);
-        continue;
-      }
       const b = Math.max(0, Math.min(BINS - 1, Math.floor(((z + 16) / 32) * BINS)));
       const d = 0.8 + b * 0.22;
       paths[b].rect(sx - d / 2, sy - d / 2, d, d);
     }
-    ctx.globalCompositeOperation = light ? "source-over" : "lighter";
     ctx.fillStyle = light ? "#a35f00" : accent;
     for (let b = 0; b < BINS; b++) {
       ctx.globalAlpha = 0.2 + b * 0.2;
       ctx.fill(paths[b]);
     }
     ctx.globalAlpha = 1;
-    ctx.fillStyle = light ? "#0e0e0e" : "#fff6e0";
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = light ? 0 : 12;
-    ctx.fill(paths[BINS]);
-    ctx.shadowBlur = 0;
-
-    // Scan plane marker.
-    const mx = W / 2 + scan * ct * s, my = H / 2 - scan * st * s, len = 19.5 * s;
-    ctx.globalCompositeOperation = "source-over";
-    ctx.strokeStyle = accent;
-    ctx.globalAlpha = 0.45;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 5]);
-    ctx.beginPath();
-    ctx.moveTo(mx - st * len, my - ct * len);
-    ctx.lineTo(mx + st * len, my + ct * len);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.globalAlpha = 1;
-    set("[data-scan]", "x = " + (scan >= 0 ? "+" : "−") + Math.abs(scan).toFixed(1) + " Å");
   }
 
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -137,7 +111,7 @@
     const dt = last ? Math.min(t - last, 64) : 0;
     last = t;
     if (!drag && !still) angle += dt * 0.00028;
-    draw(angle, still ? 0 : t);
+    draw(angle);
     if (visible && !document.hidden && (!still || drag)) raf = requestAnimationFrame(tick);
   }
 

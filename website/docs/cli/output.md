@@ -53,6 +53,8 @@ H,SER,10,A,CB,28.523,15.820,8.182,1.870,45.686121
 ,,,,,,,,,699.097218
 ```
 
+<details><summary>The columns, and how to read them safely</summary>
+
 | Column | Content |
 |--------|---------|
 | `chain` | Chain ID, in full (mmCIF chain IDs can be longer than four characters) |
@@ -65,6 +67,8 @@ H,SER,10,A,CB,28.523,15.820,8.182,1.870,45.686121
 | `area` | SASA of the atom in Å² |
 
 The last row holds the total area, with every other column empty. Text fields follow RFC 4180: a field that contains a comma, a double quote or a line break is enclosed in double quotes, with inner double quotes doubled (the PDB chain ID `,` is written as `","`). Use a CSV parser rather than splitting at commas, and read columns by name: `insertion_code`, new after zsasa 0.9.1, moved `atom_name` and the columns after it one position to the right.
+
+</details>
 
 `batch --format=csv` always writes the basic `atom_index,area` CSV per input file, also for structure input.
 
@@ -117,6 +121,8 @@ TOTAL           699.1        390.0        309.1        370.3        328.8
 
 #### RSA Column Layout
 
+<details><summary>Column positions, for readers that go by position</summary>
+
 Rows follow the fixed columns of NACCESS, so readers that take fields by position can read them (columns counted from 1):
 
 | Row | Columns | Content |
@@ -144,6 +150,8 @@ every relative value to a number, so it stops with `ValueError` at the first
 ` -99.9` (the same width) before passing the lines to it.
 :::
 
+</details>
+
 ### Annotated mmCIF and PDB (`calc --format=cif`, `--format=pdb`)
 
 These formats write the input structure back with the area of every atom in it, so the areas stay with the structure and a viewer can color by them. They follow FreeSASA's `--format=cif` (with `zsasa` in place of `FreeSASA` in the names) and its PDB output.
@@ -165,6 +173,8 @@ zsasa calc --format=cif structure.cif structure_sasa.cif
 ```
 
 Everything else in the input is copied unchanged. The two new columns go into the first `_atom_site` loop, and two categories are added at the end of the data block that holds it: `_zsasa_parameters` (`algorithm`, `classifier`, `probe_radius`, and `n_points` or `n_slices`) and the loop `_zsasa_results` with the total area, its polar and apolar parts by the classifier's atom classes (as in [`--polar`](#polarnonpolar-summary---polar)) and the area of each chain.
+
+<details><summary>What the file looks like, and running it twice</summary>
 
 ```text
 _atom_site.pdbx_PDB_model_num
@@ -192,11 +202,15 @@ chain A 4834.716
 
 On a second run, earlier `_zsasa_*` categories in the block (and in the blocks before it) are removed before the new ones are written. The chain IDs in `_zsasa_results` are `label_asym_id`, or `auth_asym_id` with `--auth-chain`. The values are those of the JSON output, rounded; with `--model=all` every model is part of the calculation and has values. zsasa does not write FreeSASA's per-residue `_freeSASA_rsa` category; use `--format=rsa` for residue values.
 
+</details>
+
 #### Annotated PDB {#annotated-pdb-calc---formatpdb}
 
 ```bash
 zsasa calc --format=pdb structure.pdb structure_sasa.pdb
 ```
+
+<details><summary>What the file looks like, and which records are kept</summary>
 
 ```text
 HEADER    CHROMOSOMAL PROTEIN                     02-JAN-87   1UBQ
@@ -210,6 +224,8 @@ ATOM      2  CA  MET A   1      26.266  25.413   2.842  1.88 16.22           C
 ```
 
 A PDB record has no room for a missing value, so only the atoms of the calculation are written. With the ATOM and HETATM records of the others go their ANISOU, SIGATM and SIGUIJ records, MODEL blocks and TER records left without atoms, CONECT records that name a dropped atom, and the MASTER record, whose counts no longer hold. Every other record is copied unchanged. The `REMARK 999 ZSASA` lines go after the HEADER record (or at the top of a file without one). An area of 1000 Å² or more is written with one decimal to fit the six columns; one of 10,000 Å² or more stops the command with `ValueTooWide`.
+
+</details>
 
 The `freesasa`, `rsa`, `cif` and `pdb` formats are for `calc` only; `batch` writes `json`, `compact`, `csv` or `jsonl`.
 
@@ -253,14 +269,20 @@ The per-residue table, the [RSA text format](#rsa-text-calc---formatrsa) and the
 
 A residue is therefore a run of consecutive atoms, and residues are listed in input order. Residues `10`, `10A` and `10B` are three residues, and so are `GLY 10` and `LYS 10` of one chain.
 
+<details><summary>Split residues and multi-model files</summary>
+
 - **Non-contiguous residues.** If the atoms of a residue are not contiguous in the input, each run is reported as its own entry with the same labels. The entries are not merged, because the residue map describes a residue as an atom range (`residue_atom_start`, `residue_atom_count`).
 - **Multi-model files.** `calc` and `batch` read the first model (`calc --model=N` selects another). With `calc --model=all` every model is read superimposed, so every residue appears once per model. Each copy is its own entry, with the area that this copy has inside the superimposed structure; the copies are not summed. (When each model consists of a single residue, consecutive models continue the same run and are reported as one entry.)
+
+</details>
 
 ### RSA Calculation (`--rsa`)
 
 Calculates Relative Solvent Accessibility (RSA = SASA / MaxSASA).
 
-MaxSASA reference values from Tien et al. (2013):
+The reference values are those of Tien et al. (2013).
+
+<details><summary>MaxSASA of the 20 amino acids</summary>
 
 | Residue | MaxSASA (Å²) | Residue | MaxSASA (Å²) |
 |---------|-------------|---------|-------------|
@@ -274,6 +296,8 @@ MaxSASA reference values from Tien et al. (2013):
 | GLY | 104.0 | TRP | 285.0 |
 | HIS | 224.0 | TYR | 263.0 |
 | ILE | 197.0 | VAL | 174.0 |
+
+</details>
 
 Output with RSA values (can exceed 1.0 for exposed terminal residues):
 

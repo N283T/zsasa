@@ -9,7 +9,7 @@ description: "How zsasa computes solvent accessible surface area: Shrake-Rupley 
 <div class="xcards">
 <a class="xcard" href="#shrake-rupley-test-points"><span class="xcard__fig" data-xmini="standard"></span><span class="xcard__k">Standard</span><span class="xcard__h">A distance test for every point</span><span class="xcard__p">The reference result. The default.</span></a>
 <a class="xcard" href="#table-mode"><span class="xcard__fig" data-xmini="table"></span><span class="xcard__k"><code>--bitmask=table</code></span><span class="xcard__h">One precomputed mask per neighbor</span><span class="xcard__p">Fastest, but about 0.7% less area.</span></a>
-<a class="xcard xcard--pick" href="#filter-mode"><span class="xcard__fig" data-xmini="filter"></span><span class="xcard__k"><code>--bitmask=filter</code><span class="xcard__tag">recommended</span></span><span class="xcard__h">Two masks; test only the edge</span><span class="xcard__p">The standard result, 3.6–3.8× faster in batch and MD.</span></a>
+<a class="xcard xcard--pick" href="#filter-mode"><span class="xcard__fig" data-xmini="filter"></span><span class="xcard__k"><code>--bitmask=filter</code><span class="xcard__tag">Recommended</span></span><span class="xcard__h">Two masks; test only the edge</span><span class="xcard__p">The standard result, 3.6–3.8× faster in batch and MD.</span></a>
 </div>
 
 The options are listed on the [Algorithms](guide/algorithms.mdx) page.

@@ -10,53 +10,51 @@
   <section class="hero">
     <div class="wrap hero__grid">
       <div>
-        <span class="tag">// SASA engine · Zig · v{{version}}</span>
-        <h1><span>Surface area</span><span class="y">at proteome</span><span class="o">scale.</span></h1>
+        <h1>Surface area at proteome scale</h1>
         <p class="hero__lede">
           Solvent accessible surface area for the
           <strong>whole human AlphaFold proteome in {{fact:human_runtime}}&nbsp;s</strong>, on a laptop.
         </p>
         <div class="hero__cta">
-          <a class="cut" href="{{doc:getting-started}}">Get started <span class="arrow">→</span></a>
+          <a class="cut" href="{{doc:getting-started}}">Get started</a>
           <a class="cut cut--ghost" href="https://doi.org/10.64898/2026.06.29.733683">Read the preprint</a>
         </div>
-        <div class="hud">
-          <div><b>{{fact:ecoli_speedup}}<i>×</i></b><span class="label"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-gauge"/></svg>vs FreeSASA batch</span></div>
-          <div><b>{{fact:ecoli_throughput}}</b><span class="label"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-speed"/></svg>structures / s</span></div>
-          <div><b>{{fact:ecoli_rss}}<i>MiB</i></b><span class="label"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-memory"/></svg>peak RSS</span></div>
-        </div>
+        <dl class="hud">
+          <div><dd>{{fact:ecoli_speedup}}×</dd><dt>the speed of FreeSASA batch</dt></div>
+          <div><dd>{{fact:ecoli_throughput}}</dd><dt>structures per second</dt></div>
+          <div><dd>{{fact:ecoli_rss}} MiB</dd><dt>peak memory</dt></div>
+        </dl>
         <p class="hud__note">
           Human: {{fact:human_structures}} structures. Numbers above: <i>E.&nbsp;coli</i>, {{fact:ecoli_structures}}. zsasa 0.15.0, bitmask filter mode (f32), 10 threads, Apple M4.
           <a href="{{doc:benchmarks/index}}">Methods</a>
         </p>
       </div>
 
-      <div class="surface">
+      <figure class="surface">
         <canvas id="surface" role="img" aria-label="Rotating dot surface of ubiquitin: every dot is a point the solvent probe can reach."></canvas>
-        <i class="bk bk--tl"></i><i class="bk bk--tr"></i><i class="bk bk--bl"></i><i class="bk bk--br"></i>
-        <div class="readout readout--tl label">Target <b>1UBQ</b><br>Atoms <b>602</b><br>Probe <b>1.4 Å</b></div>
-        <div class="readout readout--br label">Exposed <b data-exposed>–</b><br>Test points <b data-total>–</b><br>Scan <b data-scan>–</b></div>
-      </div>
+        <figcaption class="cap"><span><b>Ubiquitin, 1UBQ.</b> The <span data-exposed>–</span> of <span data-total>–</span> test points that a 1.4 Å probe can reach.</span></figcaption>
+      </figure>
     </div>
-    <div class="strip label">
-      <div class="wrap">
-        <span>Shrake–Rupley</span><span>Lee–Richards</span><span>f64 / f32 / bitmask filter / table</span>
-        <span>mmCIF · PDB · XTC · DCD</span><span>CLI · Python · Zig</span>
-      </div>
+    <div class="wrap">
+      <dl class="spec">
+        <div><dt>Algorithms</dt><dd>Shrake–Rupley, Lee–Richards</dd></div>
+        <div><dt>Modes</dt><dd>f64, f32, bitmask filter, bitmask table</dd></div>
+        <div><dt>Reads</dt><dd>mmCIF, PDB, XTC, DCD</dd></div>
+        <div><dt>Use it from</dt><dd>CLI, Python, Zig</dd></div>
+      </dl>
     </div>
   </section>
 
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 01 · Interfaces</span>
-        <h2>From the shell or from Python.</h2>
+        <h2>From the shell or from Python</h2>
         <p>On Linux, macOS and Windows.</p>
-        <a class="more" href="{{doc:cli/commands}}">CLI reference →</a><br>
-        <a class="more" href="{{doc:python-api/index}}" style="margin-top:8px">Python API →</a>
+        <a class="more" href="{{doc:cli/commands}}">CLI reference</a>
+        <a class="more" href="{{doc:python-api/index}}">Python API</a>
       </header>
       <div>
-        <span class="sub label"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-download"/></svg>Install</span>
+        <span class="sub label">Install</span>
         <div class="tabs" data-tabs style="margin:0">
           <div class="tabs__list" role="tablist" aria-label="Install">
             <button type="button" role="tab" aria-selected="true">pip</button>
@@ -86,7 +84,7 @@ nix run github:N283T/zsasa -- calc structure.cif output.json
           </div>
         </div>
 
-        <span class="sub label"><svg class="zb-icon" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-code"/></svg>Use</span>
+        <span class="sub label">Use</span>
         <div class="tabs" data-tabs style="margin:0">
           <div class="tabs__list" role="tablist" aria-label="Interface">
             <button type="button" role="tab" aria-selected="true">CLI</button>
@@ -143,16 +141,14 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 02 · Method</span>
-        <h2>Roll a water over the protein.</h2>
+        <h2>Roll a water over the protein</h2>
         <p>Wherever it can touch is accessible surface. Drag the ruler to see it on any slice through ubiquitin.</p>
-        <a class="more" href="{{doc:guide/algorithms}}">Algorithms →</a>
+        <a class="more" href="{{doc:guide/algorithms}}">Algorithms</a>
       </header>
       <figure style="margin:0">
         <div class="viewer">
-          <i class="bk bk--tl"></i><i class="bk bk--br"></i>
           <div class="viewer__bar">
-            <span class="label">Fig. 1 — <b>1UBQ</b> cross-section</span>
+            <span class="label">Cross-section of <b>1UBQ</b></span>
             <span class="label">z = <b class="num" data-z>+0.0 Å</b></span>
           </div>
           <canvas id="slice" role="img" aria-label="Animated cross-section through ubiquitin. Orange points mark where the solvent probe can touch the molecule; grey points are buried."></canvas>
@@ -177,10 +173,9 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 03 · Throughput</span>
-        <h2>Faster, in a fraction of the memory.</h2>
+        <h2>Faster, in a fraction of the memory</h2>
         <p>Matched settings, matching areas, a fraction of the wait.</p>
-        <a class="more" href="{{doc:benchmarks/batch}}">Batch benchmarks →</a>
+        <a class="more" href="{{doc:benchmarks/batch}}">Batch benchmarks</a>
       </header>
       <div>
         <div data-chart="batch/bars"></div>
@@ -191,16 +186,15 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 04 · Bitmask filter</span>
-        <h2>Speed that keeps the answer.</h2>
+        <h2>Speed that keeps the answer</h2>
         <p>The filter mode skips the tests it can already answer, and returns the standard areas.</p>
-        <a class="more" href="{{doc:how-it-works}}">How the three modes work →</a>
+        <a class="more" href="{{doc:how-it-works}}">How the three modes work</a>
       </header>
       <div>
       <div class="xcards xcards--home">
         <a class="xcard" href="{{doc:how-it-works}}#shrake-rupley-test-points"><span class="xcard__fig" data-xmini="standard"></span><span class="xcard__k">Standard</span><span class="xcard__h">A distance test for every point</span><span class="xcard__p">The reference result. The default.</span></a>
         <a class="xcard" href="{{doc:how-it-works}}#table-mode"><span class="xcard__fig" data-xmini="table"></span><span class="xcard__k"><code>--bitmask=table</code></span><span class="xcard__h">One precomputed mask per neighbor</span><span class="xcard__p">Fastest, but about 0.7% less area.</span></a>
-        <a class="xcard xcard--pick" href="{{doc:how-it-works}}#filter-mode"><span class="xcard__fig" data-xmini="filter"></span><span class="xcard__k"><code>--bitmask=filter</code><span class="xcard__tag">recommended</span></span><span class="xcard__h">Two masks; test only the edge</span><span class="xcard__p">The standard result, 3.6–3.8× faster in batch and MD.</span></a>
+        <a class="xcard xcard--pick" href="{{doc:how-it-works}}#filter-mode"><span class="xcard__fig" data-xmini="filter"></span><span class="xcard__k"><code>--bitmask=filter</code><span class="xcard__tag">Recommended</span></span><span class="xcard__h">Two masks; test only the edge</span><span class="xcard__p">The standard result, 3.6–3.8× faster in batch and MD.</span></a>
       </div>
       </div>
     </div>
@@ -209,26 +203,19 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 05 · Capabilities</span>
         <h2>Start with one file. End with a proteome.</h2>
-        <a class="more" href="{{doc:guide/choosing-tool}}">Guides →</a>
+        <a class="more" href="{{doc:guide/choosing-tool}}">Guides</a>
       </header>
       <div class="feat">
         <div>
-          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-atom-fill"/></svg>
-          <span class="tag">Radii</span>
           <h3>Ligands included</h3>
           <p>Radii for any chemical component, without a table to write.</p>
         </div>
         <div>
-          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-chart-fill"/></svg>
-          <span class="tag">Analysis</span>
           <h3>The numbers you need next</h3>
           <p>Per residue, relative, polar and nonpolar, without another script.</p>
         </div>
         <div>
-          <svg class="zb-icon zb-icon--lg" aria-hidden="true"><use href="{{root}}img/zbiokit/icons.svg#zb-trajectory-fill"/></svg>
-          <span class="tag">Scale</span>
           <h3>A folder is one command</h3>
           <p>So is an MD trajectory. No shell loops.</p>
         </div>
@@ -239,17 +226,16 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 06 · Python ecosystem</span>
-        <h2>Works with the parser you already use.</h2>
+        <h2>Works with the parser you already use</h2>
         <p>Hand over the structure you already have open.</p>
-        <a class="more" href="{{doc:integrations/index}}">Integrations overview →</a>
+        <a class="more" href="{{doc:integrations/index}}">Integrations overview</a>
       </header>
       <ul class="integ">
-        <li><a href="{{doc:integrations/gemmi}}"><b>Gemmi</b><span>Fast mmCIF and PDB parsing, large files</span><i>→</i></a></li>
-        <li><a href="{{doc:integrations/biopython}}"><b>BioPython</b><span>Structure objects from existing BioPython workflows</span><i>→</i></a></li>
-        <li><a href="{{doc:integrations/biotite}}"><b>Biotite</b><span>AtomArray objects, PDB, mmCIF and BinaryCIF</span><i>→</i></a></li>
-        <li><a href="{{doc:integrations/mdtraj}}"><b>MDTraj</b><span>MD trajectory SASA: XTC, TRR, DCD</span><i>→</i></a></li>
-        <li><a href="{{doc:integrations/mdanalysis}}"><b>MDAnalysis</b><span>Follows the AnalysisBase pattern</span><i>→</i></a></li>
+        <li><a href="{{doc:integrations/gemmi}}"><b>Gemmi</b><span>Fast mmCIF and PDB parsing, large files</span></a></li>
+        <li><a href="{{doc:integrations/biopython}}"><b>BioPython</b><span>Structure objects from existing BioPython workflows</span></a></li>
+        <li><a href="{{doc:integrations/biotite}}"><b>Biotite</b><span>AtomArray objects, PDB, mmCIF and BinaryCIF</span></a></li>
+        <li><a href="{{doc:integrations/mdtraj}}"><b>MDTraj</b><span>MD trajectory SASA: XTC, TRR, DCD</span></a></li>
+        <li><a href="{{doc:integrations/mdanalysis}}"><b>MDAnalysis</b><span>Follows the AnalysisBase pattern</span></a></li>
       </ul>
     </div>
   </section>
@@ -257,43 +243,17 @@ print(f"Apolar: {result.apolar_area:.1f} Å²")
   <section class="sec">
     <div class="wrap sec__grid">
       <header class="sec__head">
-        <span class="tag">// 07 · Citation</span>
         <h2>Used it in a paper?</h2>
         <p>Please cite the preprint.</p>
         <a class="more ext" href="https://doi.org/10.64898/2026.06.29.733683">Read the preprint</a>
+        <a class="more" href="{{doc:citation}}">BibTeX</a>
       </header>
       <div class="cite">
         <blockquote>
           zsasa: a Zig-based engine for high-throughput solvent accessible surface area at proteome scale
           <footer>Nagae, T.; Tomii, K. <i>bioRxiv</i> 2026. doi:10.64898/2026.06.29.733683</footer>
         </blockquote>
-<!--code:bibtex-->
-@article{Nagae2026zsasa,
-  author  = {Nagae, Tsubasa and Tomii, Kentaro},
-  title   = {zsasa: a Zig-based engine for high-throughput solvent accessible surface area at proteome scale},
-  journal = {bioRxiv},
-  year    = {2026},
-  doi     = {10.64898/2026.06.29.733683}
-}
-<!--/code-->
       </div>
-    </div>
-  </section>
-
-  <section class="sec">
-    <div class="wrap sec__grid">
-      <header class="sec__head">
-        <span class="tag">// 08 · Feedback</span>
-        <h2>Something off? Say so.</h2>
-        <p>The file and the command are usually enough to see it again.</p>
-        <a class="more ext" href="https://github.com/N283T/zsasa/issues">Open issues</a>
-      </header>
-      <ul class="integ">
-        <li><a href="https://github.com/N283T/zsasa/issues/new?template=bug_report.yml"><b>Report a bug</b><span>A wrong value, a file that fails to parse, a crash</span><i>→</i></a></li>
-        <li><a href="https://github.com/N283T/zsasa/issues/new?template=feature_request.yml"><b>Request a feature</b><span>A format, an option or an analysis you are missing</span><i>→</i></a></li>
-        <li><a href="https://github.com/N283T/zsasa/discussions/categories/q-a"><b>Ask a question</b><span>How to do something, or whether a result is expected</span><i>→</i></a></li>
-        <li><a href="https://github.com/N283T/zsasa"><b>Star on GitHub</b><span>It helps other people find zsasa</span><i>→</i></a></li>
-      </ul>
     </div>
   </section>
 

@@ -29,12 +29,16 @@ Error: 1 output name is shared by more than one input:
   1ubq.json <- 1ubq.cif.gz, 1ubq.pdb
 ```
 
+<details><summary>Names that differ only in case</summary>
+
 Names are compared ignoring ASCII case, because names that differ only in case are one file on the default macOS and Windows filesystems; `PROT.pdb` and `prot.cif.gz` are rejected on every platform:
 
 ```text
 Error: 1 output name is shared by more than one input:
   PROT.json <- PROT.pdb, prot.cif.gz (the output names differ only in case)
 ```
+
+</details>
 
 Split those inputs into separate directories, or use JSONL output, which keeps one record per input.
 
@@ -47,6 +51,8 @@ An SDF or MOL file gives one result per molecule. The molecule's name, made of t
 | Has a title | `stem_title` |
 | Title is blank | `stem_N`, where `N` is the position of the molecule in the file, starting at 1 |
 | Shares that name with other molecules of the file | `stem_title_N` for each of them |
+
+<details><summary>Examples, unusual titles and collisions</summary>
 
 | File and titles | Names |
 |-----------------|-------|
@@ -64,6 +70,8 @@ Molecules take part in the collision check under their own names: `lig.sdf` and 
 Error: 1 output name is shared by more than one input:
   lig_1.json <- lig.sdf (molecule 1), lig_1.pdb
 ```
+
+</details>
 
 ## JSONL for Large Runs
 
@@ -97,10 +105,14 @@ A batch run does not stop at an input it cannot read, parse, classify or calcula
   empty.cif: read/parse failed: NoAtomSiteLoop
 ```
 
+<details><summary>What is listed, and the exit status</summary>
+
 - The report is printed also with `-q`/`--quiet`, which hides progress and the summary, not errors (a quiet run without failures prints nothing). Without `--quiet` it follows the `Batch Results` block.
 - At most 20 inputs are listed; a last line counts the rest and, for JSONL output, names the file: `... and 131 more (every failure is a "status":"err" row in results.jsonl)`.
 - A failed input has no per-file output, and a `status: "err"` row in JSONL output.
 - Failed inputs do not change the exit status: a run that got through its input directory exits with 0, so scripts should check standard error or the `status` of the rows. Exit status 1 means the run itself failed: a missing input directory, inputs that [share an output name](#basic-directory-batch), an output that cannot be created, or invalid options.
+
+</details>
 
 [Workflows](workflows.md#failures) report failed inputs per job in the same form, and exit with status 1 when a whole job could not run.
 
@@ -140,6 +152,8 @@ zsasa batch afdb/ results.jsonl \
   --af-model-fast
 ```
 
+<details><summary>When it falls back, and how files are read</summary>
+
 - It keeps chain, residue, atom, element and residue-number metadata, multiple chains included.
 - It falls back to the generic parser for other layouts, alternate locations, multiple models, hydrogens and extended chain IDs. Malformed coordinates and I/O errors are reported, not hidden by the fallback.
 - Chain filters, `--auth-chain`, `--altloc`, `--include-hydrogens` and `--include-hetatm` use the generic parser directly: the fast parser reads only the leading `ATOM` rows, which are all the atoms only while HETATM records are excluded.
@@ -147,6 +161,8 @@ zsasa batch afdb/ results.jsonl \
 A batch reads each input file into memory with one read (`--input-io=auto`, the default, or `read`). `--input-io=mmap` maps the files instead, the default up to 0.10.1 for everything but the AF fast path. The two are equally fast on sets that fit in memory; on larger sets mapping was slower in our measurements, because its page faults wait for memory once the file cache has filled it.
 
 `--timing --profile-stages` adds machine-readable lines with the total read/parse, classifier and JSONL write times of the batch.
+
+</details>
 
 ## Experimental Adaptive Bitmask SR
 
